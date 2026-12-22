@@ -35,19 +35,24 @@ Estudio de publicidad con varias IAs. Mantiene el personaje y la marca iguales e
 # 1. Configuración (una vez)
 cp .env.example .env   # llena APP_SECRET; MODO_SIMULADO=true por defecto
 
-# 2. Backend (puerto 8000)
+# 2. Dependencias del backend (una vez; versiones fijadas en backend/requirements.txt)
+python -m pip install -r backend/requirements.txt
+
+# 3. Backend (puerto 8000)
 python -m uvicorn backend.main:app --reload
 
-# 3. Frontend (otra terminal, puerto 5173)
+# 4. Frontend (otra terminal, puerto 5173)
 cd frontend && npm install && npm run dev
 # Abrir http://localhost:5173
 
-# 4. Pruebas
+# 5. Pruebas
 python -m pytest tests/ -q
 
-# 5. Verificar secretos (antes de cada commit)
+# 6. Verificar secretos (antes de cada commit)
 python scripts/verificar_secretos.py
 ```
+
+> Dependencias: el **backend** usa `backend/requirements.txt` (fijadas con `==`); el **frontend** usa `frontend/package.json` + `package-lock.json`.
 
 ## Modo simulado vs real
 
