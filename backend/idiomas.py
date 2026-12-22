@@ -64,6 +64,7 @@ MENSAJES: dict[str, dict[str, str]] = {
         "pub_no_aprobada": "La publicacion no esta aprobada en Puerta 3.",
         "pub_sin_ia": "Falta definir si se hizo con IA.",
         "conector_desconocido": "Conector desconocido.",
+        "verificar_v2_real": "VERIFICAR contra la documentacion oficial antes de habilitar esta red.",
         # P12: seguridad, privacidad y cumplimiento.
         "archivo_no_imagen": "El archivo debe ser una imagen (png, jpg o webp).",
         "archivo_muy_grande": "El archivo es demasiado grande.",
@@ -127,6 +128,7 @@ MENSAJES: dict[str, dict[str, str]] = {
         "pub_no_aprobada": "The post is not approved at Gate 3.",
         "pub_sin_ia": "You must define whether it was made with AI.",
         "conector_desconocido": "Unknown connector.",
+        "verificar_v2_real": "VERIFY against the official documentation before enabling this network.",
         # P12: security, privacy and compliance.
         "archivo_no_imagen": "The file must be an image (png, jpg or webp).",
         "archivo_muy_grande": "The file is too large.",

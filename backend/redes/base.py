@@ -49,6 +49,9 @@ class ConectorRed(ABC):
     nombre_mostrado: str = ""
     # True si tiene logica real en V1. False = "Proximamente".
     disponible_v1: bool = False
+    # True si el flujo (autorizacion/publicacion/lectura) ya esta preparado y
+    # se puede probar en modo simulado (V2, sin llamadas reales).
+    preparado_v2: bool = False
     # Lo que pide a la persona (permisos de la red).
     permisos: list[str] = field(default_factory=list) if False else []
     # Limites de la red (caracteres, formato, duracion...).
@@ -93,6 +96,7 @@ class ConectorRed(ABC):
             "nombre": self.nombre,
             "nombre_mostrado": self.nombre_mostrado,
             "disponible_v1": self.disponible_v1,
+            "preparado_v2": self.preparado_v2,
             "permisos": list(self.permisos),
             "limites": dict(self.limites),
             "exige_revision_app": self.exige_revision_app,

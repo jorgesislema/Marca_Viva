@@ -33,7 +33,7 @@ def conectar_cuenta(db: Session, marca_id: int, conector: str) -> ResultadoConec
     c = obtener_conector(conector)
     if c is None:
         raise ErrorDeRed(f"Conector desconocido: {conector}")
-    if not c.disponible_v1:
+    if not (c.disponible_v1 or c.preparado_v2):
         return ResultadoConector(ok=False, proveedor=conector, error_legible="no_disponible_v1")
     return c.conectar_cuenta(db, marca_id)
 
@@ -49,7 +49,7 @@ def publicar(
     c = obtener_conector(conector)
     if c is None:
         raise ErrorDeRed(f"Conector desconocido: {conector}")
-    if not c.disponible_v1:
+    if not (c.disponible_v1 or c.preparado_v2):
         return ResultadoConector(ok=False, proveedor=conector, error_legible="no_disponible_v1")
     return c.publicar(db, marca_id, pieza_id, texto_id, programacion)
 
@@ -58,6 +58,8 @@ def leer_comentarios(db: Session, marca_id: int, conector: str, publicacion_id: 
     c = obtener_conector(conector)
     if c is None:
         raise ErrorDeRed(f"Conector desconocido: {conector}")
+    if not (c.disponible_v1 or c.preparado_v2):
+        return ResultadoConector(ok=False, proveedor=conector, error_legible="no_disponible_v1")
     return c.leer_comentarios(db, marca_id, publicacion_id)
 
 
@@ -67,6 +69,8 @@ def responder_comentario(
     c = obtener_conector(conector)
     if c is None:
         raise ErrorDeRed(f"Conector desconocido: {conector}")
+    if not (c.disponible_v1 or c.preparado_v2):
+        return ResultadoConector(ok=False, proveedor=conector, error_legible="no_disponible_v1")
     return c.responder_comentario(db, marca_id, comentario_id, texto)
 
 
@@ -74,4 +78,6 @@ def leer_metricas(db: Session, marca_id: int, conector: str, publicacion_id: int
     c = obtener_conector(conector)
     if c is None:
         raise ErrorDeRed(f"Conector desconocido: {conector}")
+    if not (c.disponible_v1 or c.preparado_v2):
+        return ResultadoConector(ok=False, proveedor=conector, error_legible="no_disponible_v1")
     return c.leer_metricas(db, marca_id, publicacion_id)

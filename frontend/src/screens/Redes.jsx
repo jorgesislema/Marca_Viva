@@ -2,7 +2,7 @@
 // No tiene logica de cada red; eso llega en la V2.
 
 import { useEffect, useState } from 'react'
-import { get } from '../api.js'
+import { get, post } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Boton, Insignia, AvisoError, EstadoVacio, Esqueleto } from '../components/ui.jsx'
 import { SelectorMarca } from '../components/SelectorMarca.jsx'
@@ -20,6 +20,8 @@ export default function Redes() {
   const [conectores, setConectores] = useState([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
+  const [conectando, setConectando] = useState('')
+  const [aviso, setAviso] = useState('')
 
   const cargar = () => {
     if (!marca) return
@@ -31,6 +33,19 @@ export default function Redes() {
   }
   useEffect(cargar, [marca])
 
+  const conectar = (nombre) => {
+    if (!marca || conectando) return
+    setConectando(nombre)
+    setAviso('')
+    post(`/api/marcas/${marca.id}/redes/${nombre}/conectar`)
+      .then(() => {
+        setAviso(es('redes_conectada_ok'))
+        cargar()
+      })
+      .catch(() => setError(es('error_red')))
+      .finally(() => setConectando(''))
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -41,6 +56,7 @@ export default function Redes() {
         <Titulo>{es('redes_titulo')}</Titulo>
         <p className="text-sm text-texto-suave mt-1">{es('redes_aviso')}</p>
         <AvisoError mensaje={error} />
+        {aviso && <div className="bg-exito/10 text-exito rounded-xl px-4 py-3 mt-3 text-sm">{aviso}</div>}
 
         {cargando && <div className="mt-4"><Esqueleto lineas={4} /></div>}
         {!cargando && conectores.length === 0 && (
@@ -52,18 +68,21 @@ export default function Redes() {
             {conectores.map((c) => (
               <div
                 key={c.nombre}
-                className={`rounded-2xl border border-borde p-5 ${c.disponible_v1 ? '' : 'opacity-60 grayscale'}`}
+                className={`rounded-2xl border border-borde p-5 ${(c.disponible_v1 || c.preparado_v2) ? '' : 'opacity-60 grayscale'}`}
               >
                 <div className="flex items-center gap-3">
                   <span className="text-2xl" aria-hidden="true">{ICONOS[c.nombre] || '🔗'}</span>
                   <span className="font-semibold text-texto">{c.nombre_mostrado || c.nombre}</span>
-                  <span className={`ml-auto text-xs font-bold px-2 py-0.5 rounded-full ${c.disponible_v1 ? 'bg-exito/15 text-exito' : 'bg-borde text-texto-suave'}`}>
-                    {c.disponible_v1 ? es('redes_disponible_v1') : es('redes_v2')}
+                  <span className={`ml-auto text-xs font-bold px-2 py-0.5 rounded-full ${c.disponible_v1 ? 'bg-exito/15 text-exito' : c.preparado_v2 ? 'bg-acento/15 text-acento' : 'bg-borde text-texto-suave'}`}>
+                    {c.disponible_v1 ? es('redes_disponible_v1') : c.preparado_v2 ? es('redes_preparado_v2') : es('redes_v2')}
                   </span>
                 </div>
 
-                {!c.disponible_v1 && (
+                {!c.disponible_v1 && !c.preparado_v2 && (
                   <p className="text-sm text-texto-suave mt-3">{es('redes_proximamente')}</p>
+                )}
+                {c.preparado_v2 && (
+                  <p className="text-sm text-texto-suave mt-3">{es('redes_aviso_v2')}</p>
                 )}
 
                 {c.permisos && c.permisos.length > 0 && (
@@ -85,6 +104,17 @@ export default function Redes() {
                 {c.disponible_v1 && (
                   <div className="mt-4">
                     <Boton onClick={() => {}}>{es('accion_exportar')}</Boton>
+                  </div>
+                )}
+
+                {c.preparado_v2 && c.estado !== 'conectada' && (
+                  <div className="mt-4">
+                    <Boton
+                      onClick={() => conectar(c.nombre)}
+                      disabled={conectando === c.nombre}
+                    >
+                      {conectando === c.nombre ? es('redes_conectando') : es('redes_conectar')}
+                    </Boton>
                   </div>
                 )}
               </div>
