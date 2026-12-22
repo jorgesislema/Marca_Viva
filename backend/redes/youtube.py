@@ -8,13 +8,18 @@ from .vacio import _ConectorVacio
 class ConectorYoutube(_ConectorVacio):
     nombre = "youtube"
     nombre_mostrado = "YouTube"
-    # P11-6: permisos que pedira, limites y revision de la app. Se verifican
-    # el dia de construir (ver `docs_internas/v2_conectores.md`).
-    permisos = ["upload", "read_comments", "manage_comments", "read_metrics"]
+    # P11-6 + verificacion 2026-12-22 (doc oficial YouTube Data API v3):
+    # scopes OAuth reales. `youtube.upload` es el mas estrecho para subir;
+    # `youtube.force-ssl` cubre comentarios/metricas (gestion/lectura).
+    permisos = [
+        "https://googleapis.com/auth/youtube.upload",
+        "https://googleapis.com/auth/youtube.force-ssl",
+    ]
     limites = {
         "video_max_caracteres_titulo": 100,
         "video_max_caracteres_descripcion": 5000,
         "formato_video": "mp4",
-        "duracion_max_seg": 900,
+        "tamano_max_gib": 256,
+        # duracion: sin limite fijo publicado por YouTube; depende de la cuenta.
     }
     exige_revision_app = True
