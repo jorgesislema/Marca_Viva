@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from ..config import get_config
 from ..models import PublicacionTexto
 from .base import ConectorRed, ResultadoConector, exito, fallo
+from .oauth import credenciales_de, url_autorizacion
 from .tokens import guardar_conexion
 
 
@@ -65,7 +66,23 @@ class _ConectorVacio(ConectorRed):
     # ------------------------------------------------------------- acciones
     def conectar_cuenta(self, db: Session, marca_id: int) -> ResultadoConector:
         if not self._simulado():
-            return self._verificar("conectar")
+            # Esqueleto de integracion real (V2): NO se llama a ninguna red.
+            # Si hay credenciales + redirect URI, se entrega la URL de
+            # consentimiento; si falta algo, un mensaje claro (sin inventar).
+            cfg = get_config().settings
+            cid, csec = credenciales_de(cfg, self.nombre)
+            if not cid or not csec:
+                return fallo(self.nombre, "sin_credenciales_v2")
+            redirect = (cfg.marcaviva_redirect_uri or "").strip()
+            if not redirect:
+                return fallo(self.nombre, "sin_redirect_uri")
+            url = url_autorizacion(self.nombre, cid, redirect, estado=f"marca:{marca_id}")
+            return exito(
+                self.nombre,
+                url_autorizacion=url,
+                estado="pendiente_autorizacion",
+                real=True,
+            )
         # Simulado: se guarda un token de prueba CIFRADO (nunca texto plano).
         token = f"token-simulado-{self.nombre}"
         cuenta = guardar_conexion(db, marca_id, self.nombre, token=token)

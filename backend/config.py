@@ -87,6 +87,10 @@ class Settings(BaseModel):
     youtube_oauth_client_id: str = ""
     youtube_oauth_client_secret: str = ""
     whatsapp_token: str = ""
+    # Redirect URI registrada en cada plataforma para el flujo OAuth real (V2).
+    # Vacia = el esqueleto de integracion real no puede construir la URL de
+    # autorizacion (sin inventar valores).
+    marcaviva_redirect_uri: str = ""
 
     @property
     def modo_simulado_efectivo(self) -> bool:
@@ -168,6 +172,7 @@ def _load_settings() -> Settings:
         youtube_oauth_client_id=env.get("YOUTUBE_OAUTH_CLIENT_ID", ""),
         youtube_oauth_client_secret=env.get("YOUTUBE_OAUTH_CLIENT_SECRET", ""),
         whatsapp_token=env.get("WHATSAPP_TOKEN", ""),
+        marcaviva_redirect_uri=env.get("MARCAVIVA_REDIRECT_URI", ""),
     )
 
 
