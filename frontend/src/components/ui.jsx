@@ -1,0 +1,104 @@
+// Componentes UI reutilizables (P10): botones tactiles >=44px, tarjetas,
+// esqueletos de carga y estados vacios amables. Sin textos fijos.
+
+import { useApp } from '../store.jsx'
+
+export function Boton({ children, variante = 'primario', icono, ariaLabel, className = '', ...props }) {
+  const base = 'inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl font-medium transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento disabled:opacity-50 disabled:cursor-not-allowed'
+  const estilos = {
+    primario: 'bg-primario text-white hover:opacity-90 shadow-sm',
+    secundario: 'bg-secundario text-white hover:opacity-90 shadow-sm',
+    fantasma: 'bg-transparent text-texto border border-borde hover:bg-tarjeta',
+    acento: 'bg-acento text-texto hover:opacity-90 shadow-sm',
+    exito: 'bg-exito text-white hover:opacity-90 shadow-sm',
+    peligro: 'bg-error text-white hover:opacity-90 shadow-sm',
+  }
+  return (
+    <button className={`${base} ${estilos[variante] || estilos.primario} ${className}`} aria-label={ariaLabel} {...props}>
+      {icono && <span aria-hidden="true">{icono}</span>}
+      {children}
+    </button>
+  )
+}
+
+export function Tarjeta({ children, className = '' }) {
+  return <div className={`bg-tarjeta rounded-2xl border border-borde p-5 shadow-sm animar ${className}`}>{children}</div>
+}
+
+export function Titulo({ children }) {
+  return <h2 className="text-lg font-semibold text-texto">{children}</h2>
+}
+
+export function Esqueleto({ lineas = 3 }) {
+  return (
+    <div className="space-y-3" aria-hidden="true">
+      {Array.from({ length: lineas }).map((_, i) => (
+        <div key={i} className="h-4 rounded bg-borde animate-pulse" style={{ width: `${100 - i * 15}%` }} />
+      ))}
+    </div>
+  )
+}
+
+export function EstadoVacio({ mensaje, accion }) {
+  return (
+    <div className="text-center py-10">
+      <div className="text-4xl mb-3" aria-hidden="true">🌱</div>
+      <p className="text-texto-suave mb-4">{mensaje}</p>
+      {accion}
+    </div>
+  )
+}
+
+export function Insignia({ children, color = 'secundario' }) {
+  const colores = {
+    primario: 'bg-primario/10 text-primario',
+    secundario: 'bg-secundario/10 text-secundario',
+    acento: 'bg-acento/10 text-acento',
+    apoyo: 'bg-apoyo/10 text-apoyo',
+    exito: 'bg-exito/10 text-exito',
+    aviso: 'bg-aviso/10 text-aviso',
+    error: 'bg-error/10 text-error',
+  }
+  return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${colores[color] || colores.secundario}`}>{children}</span>
+}
+
+export function Interruptor({ marcado, alCambiar, etiqueta }) {
+  return (
+    <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
+      <input
+        type="checkbox"
+        checked={marcado}
+        onChange={(e) => alCambiar(e.target.checked)}
+        className="w-5 h-5 accent-secundario"
+      />
+      <span className="text-sm text-texto">{etiqueta}</span>
+    </label>
+  )
+}
+
+export function Entrada({ etiqueta, children }) {
+  return (
+    <label className="block">
+      <span className="block text-sm font-medium text-texto mb-1">{etiqueta}</span>
+      {children}
+    </label>
+  )
+}
+
+export function AvisoError({ mensaje }) {
+  if (!mensaje) return null
+  return (
+    <div className="bg-error/10 border border-error/30 text-error rounded-xl px-4 py-3 text-sm">
+      {mensaje}
+    </div>
+  )
+}
+
+export function CintaSimulado() {
+  const { es } = useApp()
+  return (
+    <div className="bg-acento/90 text-texto text-center text-sm font-medium py-1.5 px-4" role="status">
+      {es('modo_prueba')}
+    </div>
+  )
+}

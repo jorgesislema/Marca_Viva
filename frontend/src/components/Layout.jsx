@@ -1,0 +1,120 @@
+// Layout responsive (P10): menu lateral en PC, inferior en celular.
+// Interruptores visibles de tema e idioma. Sin textos fijos.
+
+import { NavLink, Outlet } from 'react-router-dom'
+import { useApp } from '../store.jsx'
+
+const RUTAS = [
+  { clave: 'nav_inicio', ruta: '/', icono: '🏠' },
+  { clave: 'nav_marcas', ruta: '/marcas', icono: '🏷️' },
+  { clave: 'nav_tendencias', ruta: '/tendencias', icono: '📈' },
+  { clave: 'nav_estudio', ruta: '/estudio', icono: '🎬' },
+  { clave: 'nav_publicaciones', ruta: '/publicaciones', icono: '✍️' },
+  { clave: 'nav_comentarios', ruta: '/comentarios', icono: '💬' },
+  { clave: 'nav_biblioteca', ruta: '/biblioteca', icono: '🗂️' },
+  { clave: 'nav_calendario', ruta: '/calendario', icono: '📅' },
+  { clave: 'nav_redes', ruta: '/redes', icono: '🔗' },
+  { clave: 'nav_ajustes', ruta: '/ajustes', icono: '⚙️' },
+]
+
+function SelectorTemaIdioma() {
+  const { tema, setTema, idioma, setIdioma, es } = useApp()
+  return (
+    <div className="flex items-center gap-2">
+      <select
+        aria-label={es('idioma')}
+        value={idioma}
+        onChange={(e) => setIdioma(e.target.value)}
+        className="min-h-[44px] rounded-xl border border-borde bg-tarjeta px-2 text-sm text-texto"
+      >
+        <option value="es">ES</option>
+        <option value="en">EN</option>
+      </select>
+      <select
+        aria-label={es('tema_sistema')}
+        value={tema}
+        onChange={(e) => setTema(e.target.value)}
+        className="min-h-[44px] rounded-xl border border-borde bg-tarjeta px-2 text-sm text-texto"
+      >
+        <option value="claro">{es('tema_claro')}</option>
+        <option value="oscuro">{es('tema_oscuro')}</option>
+        <option value="sistema">{es('tema_sistema')}</option>
+      </select>
+    </div>
+  )
+}
+
+function Enlaces({ enMovil = false }) {
+  const { t } = useApp()
+  return (
+    <>
+      {RUTAS.map((r) => (
+        <NavLink
+          key={r.ruta}
+          to={r.ruta}
+          end={r.ruta === '/'}
+          aria-label={t[r.clave] || r.clave}
+          className={({ isActive }) =>
+            `flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors ${
+              isActive ? 'bg-primario/10 text-primario' : 'text-texto-suave hover:bg-tarjeta'
+            } ${enMovil ? 'flex-col gap-1 py-1 text-[11px]' : ''}`
+          }
+        >
+          <span aria-hidden="true" className={enMovil ? 'text-lg' : ''}>{r.icono}</span>
+          <span className={enMovil ? '' : 'hidden md:inline'}>{t[r.clave] || r.clave}</span>
+        </NavLink>
+      ))}
+    </>
+  )
+}
+
+export function Layout() {
+  const { t, es } = useApp()
+  return (
+    <div className="min-h-screen bg-fondo text-texto">
+      {/* Menu lateral (PC) y superior */}
+      <aside className="hidden md:flex md:flex-col fixed inset-y-0 left-0 w-60 bg-menu border-r border-borde p-4 gap-2">
+        <div className="flex items-center gap-2 mb-4">
+          <span className="text-2xl" aria-hidden="true">☕</span>
+          <span className="font-bold text-lg text-primario">{t.app_nombre}</span>
+        </div>
+        <nav className="flex flex-col gap-1 flex-1">
+          <Enlaces />
+        </nav>
+        <SelectorTemaIdioma />
+      </aside>
+
+      <div className="md:pl-60">
+        {/* Barra superior en movil */}
+        <header className="md:hidden sticky top-0 z-20 bg-menu border-b border-borde px-4 py-2 flex items-center justify-between">
+          <span className="font-bold text-primario">{t.app_nombre}</span>
+          <SelectorTemaIdioma />
+        </header>
+
+        <main className="p-4 md:p-6 pb-24 md:pb-6 max-w-6xl mx-auto">
+          <Outlet />
+        </main>
+
+        {/* Menu inferior (celular) */}
+        <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 bg-menu border-t border-borde px-2 py-1 flex justify-around">
+          {RUTAS.slice(0, 5).map((r) => (
+            <NavLink
+              key={r.ruta}
+              to={r.ruta}
+              end={r.ruta === '/'}
+              aria-label={t[r.clave] || r.clave}
+              className={({ isActive }) =>
+                `flex flex-col items-center gap-0.5 px-2 py-1 text-[11px] rounded-lg ${
+                  isActive ? 'text-primario' : 'text-texto-suave'
+                }`
+              }
+            >
+              <span aria-hidden="true" className="text-lg">{r.icono}</span>
+              <span>{t[r.clave] || r.clave}</span>
+            </NavLink>
+          ))}
+        </nav>
+      </div>
+    </div>
+  )
+}

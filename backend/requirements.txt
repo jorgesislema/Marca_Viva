@@ -1,0 +1,13 @@
+# MarcaViva backend - dependencias (P12-11: versiones fijadas)
+# Python >= 3.11
+fastapi==0.161.1
+uvicorn[standard]==0.54.0
+sqlalchemy==2.0.36
+pydantic==2.14.1
+pydantic-settings==2.15.0
+python-dotenv==1.2.4
+httpx==0.28.1   # requerido por TestClient
+Pillow==13.0.0   # marca de agua de material simulado (P12-11: sin CVEs conocidos)
+
+# Pruebas
+pytest==9.1.1

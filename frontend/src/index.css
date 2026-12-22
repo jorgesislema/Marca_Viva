@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+/* Tema de MarcaViva (P10): variables, no valores sueltos en pantallas.
+   Se aplica con la clase .claro / .oscuro en <html>. */
+:root {
+  --primario: #ff6b5e;
+  --secundario: #14b8a6;
+  --acento: #ffc53d;
+  --apoyo: #7c5cff;
+  --exito: #22c55e;
+  --aviso: #f59e0b;
+  --error: #ef4444;
+  --radio: 1rem;
+  --sombra: 0 8px 24px rgba(31, 36, 51, 0.08);
+}
+
+/* Claro por defecto */
+html.claro {
+  --fondo: #fff9f3;
+  --tarjeta: #ffffff;
+  --texto: #1f2433;
+  --texto-suave: #5b6070;
+  --borde: #ece5dc;
+  --menu: #ffffff;
+}
+
+/* Oscuro */
+html.oscuro {
+  --fondo: #14161f;
+  --tarjeta: #1e2130;
+  --texto: #f2f3f7;
+  --texto-suave: #a7aec2;
+  --borde: #2c3040;
+  --menu: #1e2130;
+}
+
+@theme inline {
+  --color-primario: var(--primario);
+  --color-secundario: var(--secundario);
+  --color-acento: var(--acento);
+  --color-apoyo: var(--apoyo);
+  --color-exito: var(--exito);
+  --color-aviso: var(--aviso);
+  --color-error: var(--error);
+  --color-fondo: var(--fondo);
+  --color-tarjeta: var(--tarjeta);
+  --color-texto: var(--texto);
+  --color-texto-suave: var(--texto-suave);
+  --color-borde: var(--borde);
+  --color-menu: var(--menu);
+  --radius-xl: var(--radio);
+}
+
+html {
+  background: var(--fondo);
+  color: var(--texto);
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Animaciones cortas y discretas */
+@keyframes aparecer {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animar {
+  animation: aparecer 0.25s ease-out;
+}
+
+/* Respeta "reducir movimiento" */
+@media (prefers-reduced-motion: reduce) {
+  .animar {
+    animation: none;
+  }
+  * {
+    transition: none !important;
+  }
+}

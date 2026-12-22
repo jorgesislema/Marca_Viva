@@ -1,0 +1,48 @@
+# ===== Secretos =====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# ===== Trabajo interno (NO se sube a GitHub) =====
+PROMPTS.md
+prompts/
+docs_internas/
+dataset/
+datasets/
+tests/
+informes/
+
+# ===== Datos y archivos generados =====
+storage/
+bovedas/
+salidas/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs/
+
+# ===== Python =====
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ===== Node / Frontend =====
+node_modules/
+dist/
+build/
+.vite/
+coverage/
+
+# ===== Sistema / editores =====
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
