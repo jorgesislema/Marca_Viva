@@ -9,6 +9,7 @@ import { SelectorMarca } from '../components/SelectorMarca.jsx'
 export default function Estudio() {
   const { es, marca } = useApp()
   const [secuencia, setSecuencia] = useState(null)
+  const [video, setVideo] = useState(null)
   const [tomas, setTomas] = useState([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
@@ -20,10 +21,13 @@ export default function Estudio() {
     Promise.all([
       get(`/api/marcas/${marca.id}/piezas?tipo=secuencia`),
       get(`/api/marcas/${marca.id}/puertas/2`),
+      get(`/api/marcas/${marca.id}/piezas?tipo=video`),
     ])
-      .then(([piezas, puerta2]) => {
+      .then(([piezas, puerta2, videos]) => {
         const seq = piezas.find((p) => p.estado === 'esperando_puerta_2') || piezas[0] || null
         setSecuencia(seq)
+        const vid = videos.find((v) => v.estado === 'esperando_puerta_3') || videos[0] || null
+        setVideo(vid)
         if (seq) {
           return get(`/api/marcas/${marca.id}/piezas/${seq.id}/tomas`).then(setTomas)
         }
@@ -106,9 +110,9 @@ export default function Estudio() {
                 <div key={to.id} className="border border-borde rounded-xl overflow-hidden">
                   <div className="aspect-video bg-borde flex items-center justify-center">
                     {to.keyframe_ruta ? (
-                      <img src={`/api/archivo?ruta=${encodeURIComponent(to.keyframe_ruta)}`} alt={`Toma ${to.numero}`} className="w-full h-full object-cover" />
+                      <img src={`/api/archivo?ruta=${encodeURIComponent(to.keyframe_ruta)}`} alt={es('estudio_toma').replace('{n}', to.numero)} className="w-full h-full object-cover" />
                     ) : (
-                      <span className="text-texto-suave">{es('estudio_tomas')} {to.numero}</span>
+                      <span className="text-texto-suave">{es('estudio_toma').replace('{n}', to.numero)}</span>
                     )}
                   </div>
                   <div className="p-3">
@@ -134,6 +138,22 @@ export default function Estudio() {
                 </div>
               ))}
             </div>
+
+            {!cargando && video && video.ruta && (
+              <div className="mt-5 border border-borde rounded-xl overflow-hidden">
+                <div className="aspect-video bg-borde">
+                  <video
+                    controls
+                    src={`/api/archivo?ruta=${encodeURIComponent(video.ruta)}`}
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <div className="p-3">
+                  <p className="text-sm font-medium text-texto">{es('estudio_video')}</p>
+                  <p className="text-xs text-texto-suave">{es('estudio_video_aviso')}</p>
+                </div>
+              </div>
+            )}
 
             <div className="flex gap-2 mt-5 flex-wrap">
               <Boton variante="secundario" onClick={aprobarSecuencia}>{es('accion_aprobar')} secuencia</Boton>

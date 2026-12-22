@@ -6,12 +6,11 @@ import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, EstadoVacio, Esqueleto } from '../components/ui.jsx'
 import { SelectorMarca } from '../components/SelectorMarca.jsx'
 
-const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
-
 export default function Calendario() {
   const { es, marca } = useApp()
   const [paquetes, setPaquetes] = useState([])
   const [cargando, setCargando] = useState(true)
+  const DIAS = es('dias_semana') || []
 
   useEffect(() => {
     if (!marca) return

@@ -491,6 +491,16 @@ class Produccion:
                 if self._clip_zoompan(kf, "", clip, w, h, duracion) is None:
                     return None
                 clips.append(clip)
+
+            # Transiciones suaves (xfade) si ffmpeg lo permite; si no, se cae
+            # a cortes duros (comportamiento previo) para no romper la animacion.
+            try:
+                ruta_xfade = self._ffmpeg_xfade(clips, voz_ruta, salida, w, h, duracion)
+                if ruta_xfade:
+                    return ruta_xfade
+            except Exception:
+                pass
+
             lista = salida.parent / "_lista.txt"
             lista.write_text("".join(f"file '{c.as_posix()}'\n" for c in clips), encoding="utf-8")
             cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lista),
@@ -509,6 +519,38 @@ class Produccion:
             return str(silencioso)
         except Exception:
             return None
+
+    def _ffmpeg_xfade(
+        self, clips: list[Path], voz_ruta: str, salida: Path,
+        w: int, h: int, duracion: float = 3.0, overlap: float = 1.0,
+    ) -> Optional[str]:
+        """Encadena los clips con transicion xfade (fundido) usando filter_complex."""
+        if len(clips) < 2:
+            return None
+        inputs: list[str] = []
+        for c in clips:
+            inputs += ["-i", str(c)]
+        # Offsets: el k-esimo xfade arranca cuando el acumulado llega a
+        # duracion_acumulada - overlap.
+        filtros: list[str] = []
+        prev = "[0:v]"
+        offset = duracion - overlap
+        for i in range(1, len(clips)):
+            etiqueta = f"vout" if i == len(clips) - 1 else f"v{i}"
+            filtros.append(
+                f"{prev}[{i}:v]xfade=transition=fade:duration={overlap:.3f}:offset={offset:.3f}[{etiqueta}]"
+            )
+            prev = f"[{etiqueta}]"
+            offset += duracion - overlap
+        total = duracion + (len(clips) - 1) * (duracion - overlap)
+        cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filtros),
+               "-map", "[vout]", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+               "-t", f"{total:.3f}"]
+        if voz_ruta:
+            cmd += ["-i", voz_ruta, "-map", "1:a", "-c:a", "aac", "-shortest"]
+        cmd += [str(salida)]
+        subprocess.run(cmd, capture_output=True, timeout=180, check=True)
+        return str(salida) if salida.exists() else None
 
     def _clip_zoompan(
         self, keyframe: str, voz_ruta: str, salida: Path, w: int, h: int, duracion: int
