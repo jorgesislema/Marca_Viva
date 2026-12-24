@@ -31,9 +31,9 @@ Estudio de publicidad con varias IAs. Mantiene el personaje y la marca iguales e
 
 ## Cómo arrancar
 
-```bash
+```powershell
 # 1. Configuración (una vez)
-cp .env.example .env   # llena APP_SECRET; MODO_SIMULADO=true por defecto
+Copy-Item .env.example .env   # llena APP_SECRET; MODO_SIMULADO=true por defecto
 
 # 2. Dependencias del backend (una vez; versiones fijadas en backend/requirements.txt)
 python -m pip install -r backend/requirements.txt
@@ -41,8 +41,10 @@ python -m pip install -r backend/requirements.txt
 # 3. Backend (puerto 8000)
 python -m uvicorn backend.main:app --reload
 
-# 4. Frontend (otra terminal, puerto 5173)
-cd frontend && npm install && npm run dev
+# 4. Frontend (otra terminal, puerto 5173) - un comando por linea, sin &&
+cd frontend
+npm install
+npm run dev
 # Abrir http://localhost:5173
 
 # 5. Pruebas
