@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react'
 import { get } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Esqueleto, EstadoVacio, Insignia } from '../components/ui.jsx'
-import { SelectorMarca } from '../components/SelectorMarca.jsx'
 
 export default function Inicio() {
   const { es, marca } = useApp()
@@ -12,7 +11,11 @@ export default function Inicio() {
   const [cargando, setCargando] = useState(true)
 
   useEffect(() => {
-    if (!marca) return
+    if (!marca) {
+      setDatos(null)
+      setCargando(false)
+      return
+    }
     setCargando(true)
     Promise.all([
       get(`/api/marcas/${marca.id}/gobernador`),
@@ -26,11 +29,10 @@ export default function Inicio() {
 
   return (
     <div className="space-y-6">
-      <SelectorMarca />
       <Tarjeta>
         <Titulo>{es('inicio_resumen')}</Titulo>
         {cargando && <Esqueleto />}
-        {!cargando && !datos && <EstadoVacio mensaje={es('error_red')} />}
+        {!cargando && !datos && <EstadoVacio mensaje={marca ? es('error_red') : es('empty_crear_marca')} />}
         {!cargando && datos && (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
             <div className="bg-secundario/10 rounded-xl p-4">
