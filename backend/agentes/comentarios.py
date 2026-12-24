@@ -253,6 +253,11 @@ class AsistenteComentarios:
         return False
 
     def _clasificar(self, texto: str) -> tuple[str, str]:
+        # P16 Parte 5: los comentarios de terceros van a un modelo solo como
+        # texto, sin nombre ni contacto (se anonimiza antes de procesar).
+        from ..servicios.originalidad import anonimizar_contactos
+
+        texto = anonimizar_contactos(texto or "")
         bajo = texto.lower()
         for categoria, patrones in _RISGO:
             if any(p in bajo for p in patrones):
