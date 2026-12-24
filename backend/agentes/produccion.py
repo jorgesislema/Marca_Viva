@@ -48,7 +48,15 @@ from ..servicios.pasos import ejecutar_paso
 _ENCUADRES = ("primer plano", "plano medio", "plano general")
 
 # Resolucion por formato del Perfil de Entrega (ensamblado).
-_FORMATO_RESOLUCION = {
+# Borrador SIEMPRE en 720p (rapido en CPU); el export final en 1080p solo
+# cuando el cliente aprueba la pieza en la Puerta 3 (P08 criterio CPU).
+_FORMATO_RESOLUCION_BORRADOR = {
+    "9:16": (720, 1280),
+    "16:9": (1280, 720),
+    "1:1": (720, 720),
+    "4:5": (720, 900),
+}
+_FORMATO_RESOLUCION_FINAL = {
     "9:16": (1080, 1920),
     "16:9": (1920, 1080),
     "1:1": (1080, 1080),
@@ -78,11 +86,14 @@ class Produccion:
         marca_id: int,
         brief_id: int,
         *,
-        umbral: float = 0.75,
+        umbral: float | None = None,
         plataforma: str = "",
         idioma: str = "es",
     ) -> ResultadoProduccion:
         """Convierte un brief aprobado en una secuencia de keyframes (P08)."""
+        # UMBRAL_CONSISTENCIA calibrado en docs_internas/calibracion_validador.md.
+        if umbral is None:
+            umbral = self.config.settings.umbral_consistencia
         brief = self.db.get(Brief, brief_id)
         if brief is None or brief.marca_id != marca_id:
             raise ValueError("Brief no encontrado para esta marca.")
@@ -151,6 +162,20 @@ class Produccion:
             resumen = t("no_mantener_personaje", idioma)
         else:
             resumen = t("secuencia_lista", idioma)
+
+        # P16 Parte 4: la procedencia se crea sola al generar la pieza.
+        from ..servicios.originalidad import registrar_procedencia
+
+        registrar_procedencia(
+            self.db,
+            secuencia,
+            tipo="secuencia",
+            proveedor="simulado" if self.config.modo_simulado else "real",
+            modelo=getattr(self.config.settings, "sensenova_image_model", ""),
+            instrucciones=f"brief {brief.id}: {(brief.guion or '')[:200]}",
+            referencias=[r for r in (ancla, vista) if r],
+            nota="Secuencia generada por Produccion (P08).",
+        )
         return ResultadoProduccion(
             secuencia=secuencia,
             tomas=tomas,
@@ -343,7 +368,8 @@ class Produccion:
 
         keyframes = [to.keyframe_ruta for to in tomas if to.keyframe_ruta]
         perfil = self._perfil_entrega(marca_id, secuencia.detalle.get("plataforma", "") if secuencia.detalle else "")
-        resolucion = _FORMATO_RESOLUCION.get((perfil.formato if perfil else ""), _RESOLUCION_DEFECTO)
+        # Borrador en 720p (CPU-friendly); 1080p solo al aprobar (export_final).
+        resolucion = _FORMATO_RESOLUCION_BORRADOR.get((perfil.formato if perfil else ""), _RESOLUCION_DEFECTO)
 
         salida = _produccion_dir(marca_id) / f"video_gratis_{secuencia.id}.mp4"
         salida.parent.mkdir(parents=True, exist_ok=True)
@@ -377,6 +403,21 @@ class Produccion:
         )
         self.db.add(video)
         self.db.commit()
+        # P16 Parte 4: procedencia del video (animacion gratis, costo 0).
+        from ..servicios.originalidad import registrar_procedencia
+
+        registrar_procedencia(
+            self.db,
+            video,
+            tipo="video",
+            proveedor="ffmpeg",
+            modelo="zoompan",
+            instrucciones="animacion gratis de la secuencia aprobada",
+            referencias=[to.keyframe_ruta for to in tomas if to.keyframe_ruta],
+            licencia="propia",
+            resultado_revisor="aprobado",
+            nota="Video de animacion gratis (P08).",
+        )
         return {
             "ok": True,
             "pieza_id": video.id,
@@ -442,6 +483,19 @@ class Produccion:
         )
         self.db.add(video)
         self.db.commit()
+        # P16 Parte 4: procedencia del video con IA.
+        from ..servicios.originalidad import registrar_procedencia
+
+        registrar_procedencia(
+            self.db,
+            video,
+            tipo="video",
+            proveedor="video" if not self.config.modo_simulado else "simulado",
+            modelo=getattr(self.config.settings, "video_model", "") or "",
+            instrucciones="toma de prueba de video IA (P08)",
+            referencias=[primera.keyframe_ruta],
+            nota="Video IA: solo una toma corta de prueba.",
+        )
         return {
             "ok": True,
             "pieza_id": video.id,
@@ -473,6 +527,53 @@ class Produccion:
         x = gobernador.video_restantes(marca_id)
         return t("video_creditos", idioma).format(x=x, max=self.config.settings.video_creditos_max)
 
+    def exportar_final(self, marca_id: int, video_id: int) -> bool:
+        """Re-render del video aprobado en resolucion final (1080p).
+
+        Solo se llama al aprobar la pieza en la Puerta 3 (P08 CPU): el borrador
+        queda en 720p para no cargar la CPU; al aprobar se genera el MP4 final
+        en la resolucion del perfil. Nunca rompe la aprobacion: si falla,
+        se conserva el borrador.
+        """
+        video = self.db.get(Pieza, video_id)
+        if video is None or video.marca_id != marca_id or video.tipo != "video":
+            return False
+        secuencia = self.db.get(Pieza, video.pieza_padre_id) if video.pieza_padre_id else None
+        if secuencia is None:
+            return False
+        tomas = self.db.query(Toma).filter(Toma.pieza_id == secuencia.id).all()
+        keyframes = [to.keyframe_ruta for to in tomas if to.keyframe_ruta]
+        if not keyframes:
+            return False
+        perfil = self._perfil_entrega(marca_id, (secuencia.detalle or {}).get("plataforma", ""))
+        resolucion = _FORMATO_RESOLUCION_FINAL.get((perfil.formato if perfil else ""), (1920, 1080))
+        try:
+            salida = _produccion_dir(marca_id) / f"video_final_{video_id}.mp4"
+            salida.parent.mkdir(parents=True, exist_ok=True)
+            temporal = salida.parent / f"_final_{video_id}.mp4"
+            if self._ffmpeg_zoompan(keyframes, "", temporal, resolucion) is None:
+                return False
+            # Conserva el audio del borrador (voz en off) si lo tiene.
+            borrador = Path(video.ruta) if video.ruta else None
+            if borrador and borrador.exists():
+                cmd = ["ffmpeg", "-y", "-i", str(temporal), "-i", str(borrador),
+                       "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "aac",
+                       "-shortest", str(salida)]
+                subprocess.run(cmd, capture_output=True, timeout=180, check=True)
+            else:
+                temporal.replace(salida)
+            if not salida.exists():
+                return False
+            video.ruta = str(salida)
+            det = dict(video.detalle or {})
+            det["resolucion"] = f"{resolucion[0]}x{resolucion[1]}"
+            det["modo"] = "final"
+            video.detalle = det
+            self.db.commit()
+            return True
+        except Exception:
+            return False
+
     def _ffmpeg_zoompan(
         self, keyframes: list[str], voz_ruta: str, salida: Path, resolucion: tuple[int, int]
     ) -> Optional[str]:
@@ -480,7 +581,8 @@ class Produccion:
         if not keyframes:
             return None
         w, h = resolucion
-        duracion = 3
+        # Toma corta: nunca mas de VIDEO_SEGUNDOS_MAX_TOMA (P08 reglas de toma).
+        duracion = min(3, self.config.settings.video_segundos_max_toma)
         try:
             if len(keyframes) == 1:
                 return self._clip_zoompan(keyframes[0], voz_ruta, salida, w, h, duracion)
@@ -504,7 +606,7 @@ class Produccion:
             lista = salida.parent / "_lista.txt"
             lista.write_text("".join(f"file '{c.as_posix()}'\n" for c in clips), encoding="utf-8")
             cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lista),
-                   "-c:v", "libx264", "-pix_fmt", "yuv420p"]
+                   "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-crf", "23"]
             silencioso = salida.parent / "_silencioso.mp4"
             cmd += [str(silencioso)]
             subprocess.run(cmd, capture_output=True, timeout=180, check=True)
@@ -545,7 +647,7 @@ class Produccion:
         total = duracion + (len(clips) - 1) * (duracion - overlap)
         cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filtros),
                "-map", "[vout]", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-               "-t", f"{total:.3f}"]
+               "-preset", "ultrafast", "-crf", "23", "-t", f"{total:.3f}"]
         if voz_ruta:
             cmd += ["-i", voz_ruta, "-map", "1:a", "-c:a", "aac", "-shortest"]
         cmd += [str(salida)]
@@ -565,7 +667,8 @@ class Produccion:
         cmd = ["ffmpeg", "-y", "-i", keyframe, "-vf", vf]
         if voz_ruta:
             cmd += ["-i", voz_ruta, "-c:a", "aac", "-shortest"]
-        cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-t", str(duracion), str(salida)]
+        cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-crf", "23",
+                "-t", str(duracion), str(salida)]
         try:
             subprocess.run(cmd, capture_output=True, timeout=120, check=True)
             return str(salida) if salida.exists() else None
