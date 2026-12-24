@@ -5,6 +5,7 @@ import { get, post } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Boton, Insignia, AvisoError, EstadoVacio, Esqueleto } from '../components/ui.jsx'
 import { SelectorMarca } from '../components/SelectorMarca.jsx'
+import { InsigniaOriginalidad } from '../components/InsigniaOriginalidad.jsx'
 
 export default function Estudio() {
   const { es, marca } = useApp()
@@ -96,7 +97,10 @@ export default function Estudio() {
       </div>
 
       <Tarjeta>
-        <Titulo>{es('estudio_tomas')}</Titulo>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <Titulo>{es('estudio_tomas')}</Titulo>
+          {secuencia && <InsigniaOriginalidad piezaId={secuencia.id} marcaId={marca?.id || 0} />}
+        </div>
         {aviso && <div className="bg-exito/10 text-exito rounded-xl px-4 py-3 mt-3 text-sm">{aviso}</div>}
         <AvisoError mensaje={error} />
 
@@ -149,7 +153,10 @@ export default function Estudio() {
                   />
                 </div>
                 <div className="p-3">
-                  <p className="text-sm font-medium text-texto">{es('estudio_video')}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium text-texto">{es('estudio_video')}</p>
+                    <InsigniaOriginalidad piezaId={video.id} marcaId={marca?.id || 0} />
+                  </div>
                   <p className="text-xs text-texto-suave">{es('estudio_video_aviso')}</p>
                 </div>
               </div>
