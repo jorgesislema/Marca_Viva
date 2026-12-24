@@ -1,9 +1,133 @@
 // Ajustes (P10): idioma, tema, modo simulado visible y limites de gasto.
+// P16: pestanas de originalidad (lista de bloqueo, permitidas, politica).
 
 import { useEffect, useState } from 'react'
-import { get } from '../api.js'
+import { get, post, del } from '../api.js'
 import { useApp } from '../store.jsx'
-import { Tarjeta, Titulo, Insignia, Esqueleto } from '../components/ui.jsx'
+import { Tarjeta, Titulo, Boton, AvisoError, Esqueleto } from '../components/ui.jsx'
+
+function ListaBloqueo() {
+  const { es } = useApp()
+  const [terminos, setTerminos] = useState([])
+  const [nuevo, setNuevo] = useState('')
+  const [cargando, setCargando] = useState(true)
+  const [error, setError] = useState('')
+
+  const cargar = () => {
+    setCargando(true)
+    get('/api/lista-bloqueo').then(setTerminos).catch(() => setError(es('error_red'))).finally(() => setCargando(false))
+  }
+  useEffect(cargar, [])
+
+  const agregar = async () => {
+    if (!nuevo.trim()) return
+    try {
+      await post('/api/lista-bloqueo', { termino: nuevo.trim(), tipo: 'marca' })
+      setNuevo('')
+      cargar()
+    } catch { setError(es('error_generico')) }
+  }
+  const borrar = async (id) => {
+    try { await del(`/api/lista-bloqueo/${id}`); cargar() } catch { setError(es('error_generico')) }
+  }
+
+  return (
+    <div className="space-y-2 mt-3">
+      <div className="flex gap-2">
+        <input
+          value={nuevo}
+          onChange={(e) => setNuevo(e.target.value)}
+          placeholder={es('originalidad_termino')}
+          className="min-h-[44px] flex-1 rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
+        />
+        <Boton onClick={agregar}>{es('originalidad_agregar')}</Boton>
+      </div>
+      {cargando ? <Esqueleto lineas={3} /> : (
+        <ul className="space-y-1">
+          {terminos.map((t) => (
+            <li key={t.id} className="flex items-center justify-between border border-borde rounded-xl px-3 py-2 text-sm">
+              <span className="text-texto">{t.termino} <span className="text-texto-suave">({t.tipo})</span></span>
+              <button onClick={() => borrar(t.id)} className="text-error" aria-label={es('accion_ocultar')}>✕</button>
+            </li>
+          ))}
+          {terminos.length === 0 && <li className="text-texto-suave text-sm">{es('empty_sin_datos')}</li>}
+        </ul>
+      )}
+      {error && <AvisoError mensaje={error} />}
+    </div>
+  )
+}
+
+function ListaPermitida() {
+  const { es, marca } = useApp()
+  const [terminos, setTerminos] = useState([])
+  const [nuevo, setNuevo] = useState('')
+  const [cargando, setCargando] = useState(true)
+  const [error, setError] = useState('')
+
+  const cargar = () => {
+    if (!marca) return
+    setCargando(true)
+    get(`/api/marcas/${marca.id}/lista-permitida`).then(setTerminos).catch(() => setError(es('error_red'))).finally(() => setCargando(false))
+  }
+  useEffect(cargar, [marca])
+
+  const agregar = async () => {
+    if (!marca || !nuevo.trim()) return
+    try {
+      await post(`/api/marcas/${marca.id}/lista-permitida`, { termino: nuevo.trim() })
+      setNuevo('')
+      cargar()
+    } catch { setError(es('error_generico')) }
+  }
+  const borrar = async (id) => {
+    try { await del(`/api/marcas/${marca.id}/lista-permitida/${id}`); cargar() } catch { setError(es('error_generico')) }
+  }
+
+  if (!marca) return <p className="text-sm text-texto-suave mt-3">{es('originalidad_falta_marca')}</p>
+
+  return (
+    <div className="space-y-2 mt-3">
+      <div className="flex gap-2">
+        <input
+          value={nuevo}
+          onChange={(e) => setNuevo(e.target.value)}
+          placeholder={es('originalidad_termino')}
+          className="min-h-[44px] flex-1 rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
+        />
+        <Boton onClick={agregar}>{es('originalidad_agregar')}</Boton>
+      </div>
+      {cargando ? <Esqueleto lineas={3} /> : (
+        <ul className="space-y-1">
+          {terminos.map((t) => (
+            <li key={t.id} className="flex items-center justify-between border border-borde rounded-xl px-3 py-2 text-sm">
+              <span className="text-texto">{t.termino}</span>
+              <button onClick={() => borrar(t.id)} className="text-error" aria-label={es('accion_ocultar')}>✕</button>
+            </li>
+          ))}
+          {terminos.length === 0 && <li className="text-texto-suave text-sm">{es('empty_sin_datos')}</li>}
+        </ul>
+      )}
+      {error && <AvisoError mensaje={error} />}
+    </div>
+  )
+}
+
+function Politica() {
+  const { es } = useApp()
+  return (
+    <div className="mt-3 text-sm text-texto-suave space-y-2">
+      <p>1. Original o propio: material del cliente, lo que genera la IA desde cero, y recursos con licencia comercial.</p>
+      <p>2. Prohibido: logos/marcas de terceros, personajes con derechos, personas reales sin consentimiento, "al estilo de", musica o voces de terceros, texto copiado.</p>
+      <p>3. Tendencias: inspirarse, no copiar (idea, no el contenido de otro creador).</p>
+      <p>4. Reutilizar solo lo propio.</p>
+      <p>5. Datos personales: no enviar a IA sin anonimizar; borrar todo (P12).</p>
+      <p>6. Transparencia: marcar contenido hecho con IA y guardar procedencia.</p>
+      <p>7. Humano decide: nada sale sin Puerta 3; si el Revisor dice "Bloqueado", no se exporta.</p>
+      <p className="text-texto-suave">{es('originalidad_revision_legal')}</p>
+    </div>
+  )
+}
 
 export default function Ajustes() {
   const { es, idioma, setIdioma, tema, setTema, marca } = useApp()
@@ -86,9 +210,51 @@ export default function Ajustes() {
                 {gob.video_restantes} {es('creditos_de').replace('{max}', gob.video_creditos_max ?? 5)}
               </p>
             </div>
+            <div>
+              <p className="text-sm text-texto-suave">{es('ajustes_creditos_totales')}</p>
+              <p className="text-xl font-bold text-texto">
+                {gob.creditos_restantes} / {gob.creditos_max_totales ?? 5000}
+              </p>
+            </div>
           </div>
         )}
       </Tarjeta>
+
+      <Tarjeta>
+        <Titulo>{es('originalidad_titulo')}</Titulo>
+        <PestanasOriginalidad />
+      </Tarjeta>
+    </div>
+  )
+}
+
+function PestanasOriginalidad() {
+  const { es } = useApp()
+  const [activa, setActiva] = useState('bloqueo')
+  const pestanas = [
+    { clave: 'bloqueo', etiqueta: es('originalidad_lista_bloqueo') },
+    { clave: 'permitida', etiqueta: es('originalidad_lista_permitida') },
+    { clave: 'politica', etiqueta: es('originalidad_politica') },
+  ]
+  return (
+    <div className="mt-3">
+      <div className="flex gap-2 flex-wrap">
+        {pestanas.map((p) => (
+          <button
+            key={p.clave}
+            onClick={() => setActiva(p.clave)}
+            aria-pressed={activa === p.clave}
+            className={`min-h-[44px] px-3 rounded-xl border text-sm font-medium ${
+              activa === p.clave ? 'bg-primario text-white border-primario' : 'border-borde text-texto'
+            }`}
+          >
+            {p.etiqueta}
+          </button>
+        ))}
+      </div>
+      {activa === 'bloqueo' && <ListaBloqueo />}
+      {activa === 'permitida' && <ListaPermitida />}
+      {activa === 'politica' && <Politica />}
     </div>
   )
 }
