@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react'
 import { get, post } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Boton, Insignia, AvisoError, EstadoVacio, Esqueleto } from '../components/ui.jsx'
-import { SelectorMarca } from '../components/SelectorMarca.jsx'
 
 export default function Tendencias() {
   const { es, marca } = useApp()
@@ -15,7 +14,12 @@ export default function Tendencias() {
   const [aviso, setAviso] = useState('')
 
   const cargar = () => {
-    if (!marca) return
+    if (!marca) {
+      // Sin marca no hay a quien preguntar: estado vacio accionable, no esqueletos.
+      setBriefs([])
+      setCargando(false)
+      return
+    }
     setCargando(true)
     get(`/api/marcas/${marca.id}/tendencias/briefs?estado=esperando_puerta_1`)
       .then(setBriefs)
@@ -66,8 +70,10 @@ export default function Tendencias() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <SelectorMarca />
-        <Boton onClick={generar}>{es('accion_generar')}</Boton>
+        {/* Solo en cabecera cuando hay ideas; el estado vacio trae su propio CTA. */}
+        {!cargando && briefs.length > 0 && (
+          <Boton onClick={generar}>{es('accion_generar')}</Boton>
+        )}
       </div>
 
       <Tarjeta>
@@ -77,7 +83,16 @@ export default function Tendencias() {
 
         {cargando && <div className="mt-4"><Esqueleto lineas={4} /></div>}
         {!cargando && briefs.length === 0 && (
-          <div className="mt-4"><EstadoVacio mensaje={es('empty_sin_datos')} /></div>
+          <div className="mt-4">
+            {marca ? (
+              <EstadoVacio
+                mensaje={es('tendencias_vacio')}
+                accion={<Boton onClick={generar}>{es('accion_generar')}</Boton>}
+              />
+            ) : (
+              <EstadoVacio mensaje={es('empty_crear_marca')} />
+            )}
+          </div>
         )}
 
         {!cargando && briefs.length > 0 && (
