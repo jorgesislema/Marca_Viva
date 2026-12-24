@@ -97,7 +97,7 @@ def crear_video_simulado(imagen_ruta: str, segundos: int = 1) -> Optional[Path]:
         "ffmpeg", "-y", "-loop", "1", "-i", fuente,
         "-t", str(max(1, int(segundos))),
         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-crf", "23",
         str(salida),
     ]
     try:
