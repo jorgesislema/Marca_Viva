@@ -356,7 +356,7 @@ class RedactorDiario:
                 objeto_id=publicacion_id,
                 decision="aprobado",
                 nota=f"version {version}" + (" (editada)" if editado else ""),
-                usuario=usuario or "cliente",
+                usuario="local",
             )
         )
         self.db.commit()
