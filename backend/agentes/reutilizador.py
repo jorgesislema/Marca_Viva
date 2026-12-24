@@ -329,6 +329,19 @@ class Reutilizador:
         )
         self.db.add(nueva)
         self.db.flush()
+        # P16 Parte 4: la procedencia se crea sola al generar la variante.
+        from ..servicios.originalidad import registrar_procedencia
+
+        registrar_procedencia(
+            self.db,
+            nueva,
+            tipo=conv["tipo"],
+            proveedor="reutilizacion",
+            modelo=conv.get("conversion", ""),
+            instrucciones=f"reutilizar pieza {pieza.id} como {conv['tipo']}",
+            referencias=[pieza.ruta] if pieza.ruta else [],
+            nota="Variante creada por el Reutilizador (P06).",
+        )
         return nueva
 
     # ------------------------------------------------------- generadores
@@ -516,7 +529,8 @@ class Reutilizador:
         cmd = [
             "ffmpeg", "-y", "-ss", str(inicio), "-t", "2", "-i", str(video),
             "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(destino),
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-crf", "23",
+            str(destino),
         ]
         try:
             subprocess.run(cmd, capture_output=True, timeout=90, check=True)
