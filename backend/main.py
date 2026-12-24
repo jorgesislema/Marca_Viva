@@ -26,18 +26,25 @@ from .schemas import (
     AprobarPublicacion,
     AprobarToma,
     AsistidaTexto,
+    CandidatosSolicitud,
+    CandidatoElegir,
+    ChatMensajeCrear,
     ComentarioEntrada,
     ComentariosCsv,
     ComentariosIngesta,
     ConsumoSalida,
+    CrearMarcaAsistente,
     DescartarComentario,
     EditarComentario,
     EditarPublicacion,
     ExplorarTendencias,
     FichaUpdate,
+    ListaBloqueoCrear,
+    ListaPermitidaCrear,
     MarcaCompletaCrear,
     MarcaCrear,
     MarcaSalida,
+    MensajeAsistente,
     PasoCrear,
     PasoSalida,
     PeticionOrquestar,
@@ -48,7 +55,9 @@ from .schemas import (
     Redactar,
     RespuestaRegistroTrabajo,
     ReutilizarPlataformas,
+    RevisionDecision,
     SaludSalida,
+    SesionCrear,
     TrabajoCrear,
     TrabajoSalida,
     VistaAprobar,
@@ -203,12 +212,15 @@ def correr_paso(marca_id: int, datos: PasoCrear, db: Session = Depends(get_db)):
 
 @app.get("/api/marcas/{marca_id}/gobernador")
 def estado_gobernador(marca_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
-    """Vista del gobernador: creditos de video y gasto del dia."""
+    """Vista del gobernador: creditos de video, creditos totales y gasto del dia."""
     _asegurar_marca(db, marca_id)
     gobernador = Gobernador(db)
     return {
         "video_restantes": gobernador.video_restantes(marca_id),
         "video_creditos_max": gobernador.config.settings.video_creditos_max,
+        "creditos_max_totales": gobernador.config.settings.creditos_max_totales,
+        "creditos_restantes": round(gobernador.creditos_restantes(), 2),
+        "creditos_usados": round(gobernador.creditos_usados(), 2),
         "gasto_hoy": round(gobernador.gasto_hoy(marca_id), 4),
     }
 
@@ -436,6 +448,7 @@ def _publicacion_salida(pub: PublicacionTexto) -> dict:
         "hashtags": pub.hashtags or [],
         "version": pub.version,
         "estado": pub.estado,
+        "pieza_id": pub.pieza_id,
         "detalle": pub.detalle or {},
     }
 
@@ -575,7 +588,7 @@ def aprobar_pieza(
             objeto_id=pieza_id,
             decision=datos.decision,
             nota=datos.nota or pieza.tipo,
-            usuario=datos.usuario or "cliente",
+            usuario="local",
         )
     )
     db.commit()
@@ -889,7 +902,11 @@ def exportar_paquete(
     _asegurar_marca(db, marca_id)
     from .servicios.paquete import exportar_paquete, paquete_salida
 
-    paquete = exportar_paquete(db, marca_id, publicacion_id, idioma=idioma, pieza_id=pieza_id)
+    try:
+        paquete = exportar_paquete(db, marca_id, publicacion_id, idioma=idioma, pieza_id=pieza_id)
+    except ValueError as exc:
+        # P16: una pieza bloqueada no se puede exportar.
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if paquete is None:
         raise HTTPException(status_code=422, detail="La publicacion debe estar aprobada.")
     return paquete_salida(paquete)
@@ -1069,6 +1086,250 @@ def borrar_datos(marca_id: int, idioma: str = "es", db: Session = Depends(get_db
     from .servicios.datos_marca import borrar_datos_marca
 
     return borrar_datos_marca(db, marca_id, idioma=idioma)
+
+
+# ------------------------------------------------------------------ P15
+@app.get("/api/marcas/{marca_id}/chat")
+def leer_chat(marca_id: int, db: Session = Depends(get_db)):
+    """Mensajes del chat de UNA marca (aislamiento P01-5)."""
+    _asegurar_marca(db, marca_id)
+    from .servicios.chat import listar_mensajes
+
+    return listar_mensajes(db, marca_id)
+
+
+@app.post("/api/marcas/{marca_id}/chat", status_code=201)
+def enviar_chat(marca_id: int, datos: ChatMensajeCrear, db: Session = Depends(get_db)):
+    """Guarda el mensaje del usuario y responde el asistente (P15).
+
+    Sin texto y sin imagen se rechaza (422). La imagen se valida como en
+    P12-2; si es invalida, se rechaza con el mensaje legible y no se guarda
+    nada (no deja mensajes a medias).
+    """
+    _asegurar_marca(db, marca_id)
+    from .servicios.chat import enviar_mensaje
+
+    imagen_bytes = (
+        _decodificar_base64(datos.imagen_base64) if datos.imagen_base64 else None
+    )
+    try:
+        return enviar_mensaje(
+            db,
+            marca_id,
+            texto=datos.texto,
+            imagen_bytes=imagen_bytes,
+            idioma=datos.idioma,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+# ------------------------------------------------------------------ P16
+def _pieza_asegurada(db: Session, pieza_id: int, marca_id: int) -> Pieza:
+    pieza = db.get(Pieza, pieza_id)
+    if pieza is None:
+        raise HTTPException(status_code=404, detail="Pieza no encontrada.")
+    if marca_id and pieza.marca_id != marca_id:
+        raise HTTPException(status_code=404, detail="Pieza no encontrada para esta marca.")
+    return pieza
+
+
+@app.get("/api/lista-bloqueo")
+def listar_lista_bloqueo(db: Session = Depends(get_db)):
+    """Palabras de bloqueo (P16): marcas, personajes, famosos, artistas."""
+    from .models import ListaBloqueo
+
+    filas = db.query(ListaBloqueo).order_by(ListaBloqueo.id).all()
+    return [
+        {"id": f.id, "tipo": f.tipo, "termino": f.termino, "nota": f.nota}
+        for f in filas
+    ]
+
+
+@app.post("/api/lista-bloqueo", status_code=201)
+def agregar_lista_bloqueo(datos: ListaBloqueoCrear, db: Session = Depends(get_db)):
+    from .models import ListaBloqueo
+
+    fila = ListaBloqueo(tipo=datos.tipo, termino=datos.termino.strip(), nota=datos.nota)
+    db.add(fila)
+    db.commit()
+    db.refresh(fila)
+    return {"id": fila.id, "tipo": fila.tipo, "termino": fila.termino, "nota": fila.nota}
+
+
+@app.delete("/api/lista-bloqueo/{termino_id}")
+def borrar_lista_bloqueo(termino_id: int, db: Session = Depends(get_db)):
+    from .models import ListaBloqueo
+
+    fila = db.get(ListaBloqueo, termino_id)
+    if fila is None:
+        raise HTTPException(status_code=404, detail="Termino no encontrado.")
+    db.delete(fila)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/marcas/{marca_id}/lista-permitida")
+def listar_lista_permitida(marca_id: int, db: Session = Depends(get_db)):
+    _asegurar_marca(db, marca_id)
+    from .models import ListaPermitida
+
+    filas = db.query(ListaPermitida).filter(ListaPermitida.marca_id == marca_id).order_by(ListaPermitida.id).all()
+    return [{"id": f.id, "termino": f.termino} for f in filas]
+
+
+@app.post("/api/marcas/{marca_id}/lista-permitida", status_code=201)
+def agregar_lista_permitida(marca_id: int, datos: ListaPermitidaCrear, db: Session = Depends(get_db)):
+    _asegurar_marca(db, marca_id)
+    from .models import ListaPermitida
+
+    fila = ListaPermitida(marca_id=marca_id, termino=datos.termino.strip())
+    db.add(fila)
+    db.commit()
+    db.refresh(fila)
+    return {"id": fila.id, "termino": fila.termino}
+
+
+@app.delete("/api/marcas/{marca_id}/lista-permitida/{termino_id}")
+def borrar_lista_permitida(marca_id: int, termino_id: int, db: Session = Depends(get_db)):
+    _asegurar_marca(db, marca_id)
+    from .models import ListaPermitida
+
+    fila = db.get(ListaPermitida, termino_id)
+    if fila is None or fila.marca_id != marca_id:
+        raise HTTPException(status_code=404, detail="Termino no encontrado.")
+    db.delete(fila)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/piezas/{pieza_id}/revisar")
+def revisar_pieza_ruta(pieza_id: int, marca_id: int = 0, db: Session = Depends(get_db)):
+    """Corre el Revisor de Originalidad sobre una pieza (P16 Parte 3)."""
+    pieza = _pieza_asegurada(db, pieza_id, marca_id)
+    from .servicios.originalidad import revisar_pieza
+
+    return revisar_pieza(db, pieza, idioma="es")
+
+
+@app.get("/api/piezas/{pieza_id}/revision")
+def leer_revision(pieza_id: int, marca_id: int = 0, db: Session = Depends(get_db)):
+    _pieza_asegurada(db, pieza_id, marca_id)
+    from .models import RevisionOriginalidad
+
+    revision = (
+        db.query(RevisionOriginalidad)
+        .filter(RevisionOriginalidad.pieza_id == pieza_id)
+        .order_by(RevisionOriginalidad.id.desc())
+        .first()
+    )
+    if revision is None:
+        raise HTTPException(status_code=404, detail="Sin revision para esta pieza.")
+    from .servicios.originalidad import _revision_salida
+
+    return _revision_salida(revision)
+
+
+@app.post("/api/piezas/{pieza_id}/revision/decision")
+def decidir_revision_ruta(
+    pieza_id: int, datos: RevisionDecision, marca_id: int = 0, db: Session = Depends(get_db)
+):
+    _pieza_asegurada(db, pieza_id, marca_id)
+    from .models import RevisionOriginalidad
+
+    revision = (
+        db.query(RevisionOriginalidad)
+        .filter(RevisionOriginalidad.pieza_id == pieza_id)
+        .order_by(RevisionOriginalidad.id.desc())
+        .first()
+    )
+    if revision is None:
+        raise HTTPException(status_code=404, detail="Sin revision para esta pieza.")
+    from .servicios.originalidad import decidir_revision
+
+    actualizada = decidir_revision(db, revision.id, datos.decision, datos.razon)
+    if actualizada is None:
+        raise HTTPException(status_code=422, detail="Decision invalida.")
+    return actualizada
+
+
+@app.get("/api/piezas/{pieza_id}/procedencia")
+def leer_procedencia_ruta(pieza_id: int, marca_id: int = 0, db: Session = Depends(get_db)):
+    _pieza_asegurada(db, pieza_id, marca_id)
+    from .servicios.originalidad import leer_procedencia
+
+    proc = leer_procedencia(db, pieza_id)
+    if proc is None:
+        raise HTTPException(status_code=404, detail="Sin procedencia para esta pieza.")
+    return proc
+
+
+# ------------------------------------------------------------------ P15 asistente
+@app.post("/api/asistente-marca/sesiones", status_code=201)
+def crear_sesion_asistente(datos: SesionCrear, db: Session = Depends(get_db)):
+    """Crea una sesion del asistente de marca (primer mensaje incluido)."""
+    from .servicios.asistente_marca import crear_sesion
+
+    return crear_sesion(db, idioma=datos.idioma)
+
+
+@app.post("/api/asistente-marca/sesiones/{sesion_id}/mensaje")
+def mensaje_asistente(sesion_id: int, datos: MensajeAsistente, db: Session = Depends(get_db)):
+    from .servicios.asistente_marca import procesar_mensaje
+
+    try:
+        return procesar_mensaje(
+            db, sesion_id, texto=datos.texto, accion=datos.accion, idioma=datos.idioma
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/asistente-marca/sesiones/{sesion_id}")
+def ver_sesion_asistente(sesion_id: int, db: Session = Depends(get_db)):
+    from .servicios.asistente_marca import obtener_sesion
+
+    sesion = obtener_sesion(db, sesion_id)
+    if sesion is None:
+        raise HTTPException(status_code=404, detail="Sesion no encontrada.")
+    return sesion
+
+
+@app.post("/api/asistente-marca/sesiones/{sesion_id}/personaje/candidatos")
+def candidatos_asistente(sesion_id: int, datos: CandidatosSolicitud, db: Session = Depends(get_db)):
+    """Genera hasta 3 candidatos de ancla. Exige `aprobado_gasto` (P02)."""
+    from .servicios.asistente_marca import generar_candidatos
+
+    try:
+        resultado = generar_candidatos(db, sesion_id, datos.aprobado_gasto, datos.idioma)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if not resultado.get("ok"):
+        raise HTTPException(status_code=409, detail=resultado["error_legible"])
+    return resultado
+
+
+@app.post("/api/asistente-marca/sesiones/{sesion_id}/personaje/elegir")
+def elegir_candidato_asistente(sesion_id: int, datos: CandidatoElegir, db: Session = Depends(get_db)):
+    from .servicios.asistente_marca import elegir_candidato
+
+    try:
+        return elegir_candidato(db, sesion_id, datos.ruta)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/asistente-marca/sesiones/{sesion_id}/crear")
+def crear_marca_asistente(sesion_id: int, datos: CrearMarcaAsistente, db: Session = Depends(get_db)):
+    """Crea la marca con lo reunido en los 8 pasos (reutiliza P03)."""
+    from .servicios.asistente_marca import crear_marca
+
+    try:
+        resultado = crear_marca(db, sesion_id, idioma=datos.idioma)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return resultado
 
 
 def _asegurar_marca(db: Session, marca_id: int) -> None:
