@@ -60,6 +60,9 @@ class Settings(BaseModel):
     video_api_key: str = ""
     video_base_url: str = ""
     video_creditos_max: int = Field(default=5, ge=0)
+    # P16: tope duro de creditos totales. Nunca se pasa: el gobernador
+    # bloquea cualquier paso que haria superar este limite.
+    creditos_max_totales: int = Field(default=5000, ge=1)
 
     # Voz y subtitulos
     tts_engine: str = "kokoro"  # kokoro | piper
@@ -74,6 +77,12 @@ class Settings(BaseModel):
     presupuesto_diario_usd: float = Field(default=1.00, ge=0)
     max_reintentos: int = Field(default=3, ge=1)
     puerta_expira_horas: int = Field(default=48, ge=1)
+
+    # P02: margen por tomas repetidas en el costo estimado (antes de `approved`).
+    margen_repetition: float = Field(default=0.35, ge=0)
+    # P08: calibracion del validador y tope de segundos por toma corta.
+    umbral_consistencia: float = Field(default=0.75, ge=0, le=1)
+    video_segundos_max_toma: int = Field(default=5, ge=1)
 
     # P12-2: limites de archivos subidos (bytes).
     archivo_max_bytes: int = Field(default=10_485_760, ge=1)  # 10 MB
@@ -91,6 +100,18 @@ class Settings(BaseModel):
     # Vacia = el esqueleto de integracion real no puede construir la URL de
     # autorizacion (sin inventar valores).
     marcaviva_redirect_uri: str = ""
+
+    # Context.dev (P16B): lista semilla de marcas a evitar.
+    # Costos leidos de la documentacion oficial el 2026-12-24:
+    # POST /v1/brand = 10 creditos; GET /v1/brand/search = 1 credito
+    # (gratis en Pro+). `creditos_max` es el tope normal por corrida;
+    # `creditos_tope_duro` es el limite que NUNCA se pasa.
+    context_dev_api_key: str = ""
+    context_dev_base_url: str = "https://api.context.dev/v1"
+    context_dev_creditos_max: int = Field(default=4000, ge=0)
+    context_dev_creditos_tope_duro: int = Field(default=5000, ge=1)
+    context_dev_brand_costo: int = Field(default=10, ge=0)
+    context_dev_search_costo: int = Field(default=1, ge=0)
 
     @property
     def modo_simulado_efectivo(self) -> bool:
@@ -155,6 +176,7 @@ def _load_settings() -> Settings:
         video_api_key=env.get("VIDEO_API_KEY", ""),
         video_base_url=env.get("VIDEO_BASE_URL", ""),
         video_creditos_max=_int(env.get("VIDEO_CREDITOS_MAX"), 5),
+        creditos_max_totales=_int(env.get("CREDITOS_MAX_TOTALES"), 5000),
         tts_engine=env.get("TTS_ENGINE", "kokoro"),
         stt_engine=env.get("STT_ENGINE", "faster-whisper"),
         youtube_api_key=env.get("YOUTUBE_API_KEY", ""),
@@ -173,6 +195,12 @@ def _load_settings() -> Settings:
         youtube_oauth_client_secret=env.get("YOUTUBE_OAUTH_CLIENT_SECRET", ""),
         whatsapp_token=env.get("WHATSAPP_TOKEN", ""),
         marcaviva_redirect_uri=env.get("MARCAVIVA_REDIRECT_URI", ""),
+        context_dev_api_key=env.get("CONTEXT_DEV_API_KEY", ""),
+        context_dev_base_url=env.get("CONTEXT_DEV_BASE_URL", "https://api.context.dev/v1"),
+        context_dev_creditos_max=_int(env.get("CONTEXT_DEV_CREDITOS_MAX"), 4000),
+        context_dev_creditos_tope_duro=_int(env.get("CONTEXT_DEV_CREDITOS_TOPE_DURO"), 5000),
+        context_dev_brand_costo=_int(env.get("CONTEXT_DEV_BRAND_COSTO"), 10),
+        context_dev_search_costo=_int(env.get("CONTEXT_DEV_SEARCH_COSTO"), 1),
     )
 
 
