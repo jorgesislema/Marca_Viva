@@ -2,7 +2,6 @@
 
 import { Routes, Route } from 'react-router-dom'
 import { Layout } from './components/Layout.jsx'
-import { CintaSimulado } from './components/ui.jsx'
 import { useApp } from './store.jsx'
 import Inicio from './screens/Inicio.jsx'
 import Marcas from './screens/Marcas.jsx'
@@ -14,12 +13,13 @@ import Biblioteca from './screens/Biblioteca.jsx'
 import Calendario from './screens/Calendario.jsx'
 import Redes from './screens/Redes.jsx'
 import Ajustes from './screens/Ajustes.jsx'
+import Chat from './screens/Chat.jsx'
+import AsistenteMarca from './screens/AsistenteMarca.jsx'
 
 export default function App() {
   const { tema } = useApp()
   return (
     <div className={tema}>
-      <CintaSimulado />
       <Routes>
         <Route element={<Layout />}>
           <Route path="/" element={<Inicio />} />
@@ -32,6 +32,8 @@ export default function App() {
           <Route path="/calendario" element={<Calendario />} />
           <Route path="/redes" element={<Redes />} />
           <Route path="/ajustes" element={<Ajustes />} />
+          <Route path="/chat" element={<Chat />} />
+          <Route path="/asistente" element={<AsistenteMarca />} />
         </Route>
       </Routes>
     </div>
