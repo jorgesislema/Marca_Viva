@@ -268,7 +268,7 @@ def aprobar_vista(
             objeto_id=abs(hash(tipo)) % (10**9),
             decision=decision,
             nota=nota or tipo,
-            usuario=usuario or "simulado",
+            usuario="local",
             ia_participo="generador_vistas",
         )
     )
