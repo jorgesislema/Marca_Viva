@@ -336,7 +336,8 @@ class Puertas:
                 objeto_id=objeto_id,
                 decision=decision,
                 nota=nota,
-                usuario=usuario,
+                # P00 uso personal: un solo usuario local, sin login.
+                usuario="local",
                 # P12-8: que IA genero el objeto aprobado/rechazado.
                 ia_participo=self._agente_de(objeto_tipo, obj),
             )
@@ -370,6 +371,15 @@ class Puertas:
             if objeto_tipo == "pieza" and getattr(obj, "tipo", "") == "secuencia":
                 for toma in self.db.query(Toma).filter(Toma.pieza_id == obj.id).all():
                     toma.estado = "aprobada"
+            # Puerta 3: al aprobar el video se genera el export final en 1080p
+            # (el borrador quedo en 720p para no cargar la CPU). Nunca rompe.
+            if objeto_tipo == "video":
+                from ..agentes.produccion import Produccion
+
+                try:
+                    Produccion(self.db).exportar_final(obj.marca_id, obj.id)
+                except Exception:
+                    pass
         elif objeto_tipo == "toma":
             obj.estado = "aprobada"
 
