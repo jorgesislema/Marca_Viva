@@ -35,3 +35,4 @@ export async function api(method, ruta, cuerpo) {
 export const get = (ruta) => api('GET', ruta)
 export const post = (ruta, cuerpo) => api('POST', ruta, cuerpo)
 export const put = (ruta, cuerpo) => api('PUT', ruta, cuerpo)
+export const del = (ruta) => api('DELETE', ruta)
