@@ -41,6 +41,27 @@ def ejecutar_paso(
     **kwargs: Any,
 ) -> Resultado:
     """Ejecuta un paso respetando el gobernador. No lanza excepciones."""
+    # P16 Parte 2: filtro de entrada ANTES de llamar a la IA. Si el pedido o
+    # las referencias nombran un termino de la lista_bloqueo, no se llama ni
+    # se gasta (el trabajo queda escalado con el mensaje fijo).
+    from .originalidad import revisar_entrada
+
+    ok_entrada, motivo_entrada = revisar_entrada(
+        db,
+        instrucciones=str(kwargs.get("instrucciones", "") or ""),
+        referencias=list(kwargs.get("referencias") or []),
+        idioma=idioma,
+    )
+    if not ok_entrada:
+        _escalar_trabajo(db, trabajo_id, motivo_entrada)
+        db.commit()
+        return Resultado(
+            ok=False,
+            proveedor="filtro",
+            error_legible=motivo_entrada,
+            datos={"clave": "filtro_bloqueado", "bloqueado": True},
+        )
+
     cadena = get_cadena(tipo)
     activo = cadena.activo
     estimado = activo.costo_estimado(**kwargs) if activo else 0.0
