@@ -337,3 +337,152 @@ class Paquete(Base):
     hashtags: Mapped[list[Any] | None] = mapped_column(JSON, default=list)
     hora_sugerida: Mapped[str] = mapped_column(String(20), default="", nullable=False)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
+class MensajeChat(Base):
+    """Mensaje del chat de apoyo por marca (P15).
+
+    Un solo usuario local (sin login, P00). Los mensajes del asistente usan
+    texto fijo de `backend/idiomas.py`; nunca se inventan datos. Las imagenes
+    se guardan en la boveda (`bovedas/<marca_id>/chat/`) y se sirven con
+    `GET /api/archivo?ruta=...`.
+    """
+
+    __tablename__ = "mensaje_chat"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    marca_id: Mapped[int] = mapped_column(ForeignKey("marca.id"), nullable=False, index=True)
+    rol: Mapped[str] = mapped_column(String(20), default="usuario", nullable=False)  # usuario | asistente
+    texto: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    imagen_ruta: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
+class ListaBloqueo(Base):
+    """Palabras prohibidas (marcas, personajes, famosos) para el filtro (P16).
+
+    Editable desde Ajustes. Se revisa ANTES de cada llamada a una IA: si hay
+    coincidencia, no se llama ni se gasta. `nivel_riesgo` (alto/medio/bajo) y
+    `alias` se usan en la lista semilla (P16B).
+    """
+
+    __tablename__ = "lista_bloqueo"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(30), default="marca", nullable=False)  # marca | personaje | famoso | artista | frase
+    termino: Mapped[str] = mapped_column(String(200), nullable=False)
+    nota: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    nivel_riesgo: Mapped[str] = mapped_column(String(10), default="medio", nullable=False)  # alto | medio | bajo
+    alias: Mapped[list[Any] | None] = mapped_column(JSON, default=list)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
+class ListaPermitida(Base):
+    """Terminos permitidos por marca (marcas propias del cliente, P16).
+
+    Una marca en la lista permitida no se bloquea: es la excepcion unica.
+    """
+
+    __tablename__ = "lista_permitida"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    marca_id: Mapped[int] = mapped_column(ForeignKey("marca.id"), nullable=False, index=True)
+    termino: Mapped[str] = mapped_column(String(200), nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
+class MarcaReferencia(Base):
+    """Marca de referencia enriquecida con Context.dev (P16B).
+
+    Guarda lo que el programa necesita para comparar: nombre, alias, dominio,
+    categoria/industria/pais, colores principales (hex) y huella del logo.
+    `huella_logo` se calcula en el equipo y el archivo del logo se BORRA
+    (no se guarda ni se muestra: es de terceros). `fecha_consulta` y
+    `fuente` dicen de donde salio.
+    """
+
+    __tablename__ = "marca_referencia"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    alias: Mapped[list[Any] | None] = mapped_column(JSON, default=list)
+    dominio: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    categoria: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    industria: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    pais: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    colores: Mapped[list[Any] | None] = mapped_column(JSON, default=list)  # lista de hex
+    huella_logo: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    nivel_riesgo: Mapped[str] = mapped_column(String(10), default="medio", nullable=False)
+    fuente: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    fecha_fuente: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    fecha_consulta: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RevisionOriginalidad(Base):
+    """Resultado del Revisor de Originalidad sobre una pieza (P16).
+
+    `resultado`: aprobado | revisar | bloqueado. `hallazgos` es una lista de
+    dicts (tipo, motivo, zona). `decision_humana` (corregir/seguir) y `razon`
+    quedan anotados cuando el usuario marca "Es falso aviso, seguir".
+    """
+
+    __tablename__ = "revision_originalidad"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pieza_id: Mapped[int] = mapped_column(ForeignKey("pieza.id"), nullable=False, index=True)
+    marca_id: Mapped[int] = mapped_column(ForeignKey("marca.id"), nullable=False, index=True)
+    resultado: Mapped[str] = mapped_column(String(20), default="revisar", nullable=False)
+    hallazgos: Mapped[list[Any] | None] = mapped_column(JSON, default=list)
+    fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+    decision_humana: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    razon: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+
+
+class Procedencia(Base):
+    """Ficha de procedencia de cada pieza (P16, Parte 4).
+
+    Se crea sola al generar o subir cualquier pieza. Guarda proveedor, modelo,
+    instrucciones y referencias usadas, permiso de referencias, licencia de
+    recursos externos, huella del archivo, resultado del Revisor y decision
+    humana. El paquete exportado incluye `procedencia.json` y `.md`.
+    """
+
+    __tablename__ = "procedencia"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pieza_id: Mapped[int] = mapped_column(ForeignKey("pieza.id"), nullable=False, index=True)
+    marca_id: Mapped[int] = mapped_column(ForeignKey("marca.id"), nullable=False, index=True)
+    tipo: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    proveedor: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    modelo: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+    instrucciones: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    referencias: Mapped[list[Any] | None] = mapped_column(JSON, default=list)
+    permiso_referencias: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    licencia: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    huella: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    resultado_revisor: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    decision_humana: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+
+class SesionAsistenteMarca(Base):
+    """Sesion del asistente de marca (P15 asistente).
+
+    El asistente llena la marca en 8 pasos por chat. `borrador` acumula los
+    datos de la marca; `respuestas` guarda lo que dijo la persona por paso;
+    `mensajes` guarda el historial del chat (extension necesaria para
+    reanudar). `marca_id` queda vacio hasta que se crea la marca (paso final).
+    """
+
+    __tablename__ = "sesion_asistente_marca"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    marca_id: Mapped[int | None] = mapped_column(ForeignKey("marca.id"), index=True)
+    paso: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    respuestas: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
+    borrador: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
+    mensajes: Mapped[list[Any] | None] = mapped_column(JSON, default=list)
+    estado: Mapped[str] = mapped_column(String(20), default="en_curso", nullable=False)  # en_curso | completa | abandonada
+    idioma: Mapped[str] = mapped_column(String(5), default="es", nullable=False)
+    actualizada_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
