@@ -54,6 +54,26 @@ python scripts/verificar_secretos.py
 
 > Dependencias: el **backend** usa `backend/requirements.txt` (fijadas con `==`); el **frontend** usa `frontend/package.json` + `package-lock.json`.
 
+## Cómo probar el frontend
+
+El frontend necesita el backend corriendo en paralelo (el proxy `/api` → `http://127.0.0.1:8000`).
+
+```powershell
+# Terminal 1: backend (puerto 8000)
+python -m uvicorn backend.main:app --reload
+
+# Terminal 2: frontend (puerto 5173)
+cd frontend
+npm run dev
+```
+
+- Abrir **http://localhost:5173** y recorrer las 10 pantallas.
+- Si algo no carga, probar primero el backend: **http://127.0.0.1:8000/api/salud** debe responder un JSON.
+- Con `MODO_SIMULADO=true` (por defecto) **no gasta dinero real**: usa respuestas de ejemplo.
+- Detener cada servidor con `Ctrl+C`.
+
+> En Windows, si `python` no está en el PATH, usar la ruta del entorno: `.venv\Scripts\python.exe` o `py`.
+
 ## Modo simulado vs real
 
 - **`MODO_SIMULADO=true`** (por defecto): no llama a ninguna IA de pago, usa respuestas de ejemplo. Empieza siempre así.
