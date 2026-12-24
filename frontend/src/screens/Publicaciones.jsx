@@ -5,6 +5,7 @@ import { get, post } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Boton, Insignia, AvisoError, EstadoVacio, Esqueleto, Interruptor } from '../components/ui.jsx'
 import { SelectorMarca } from '../components/SelectorMarca.jsx'
+import { InsigniaOriginalidad } from '../components/InsigniaOriginalidad.jsx'
 
 export default function Publicaciones() {
   const { es, marca } = useApp()
@@ -93,7 +94,10 @@ export default function Publicaciones() {
                     <div key={p.id} className="border border-borde rounded-xl p-4">
                       <div className="flex items-center justify-between mb-2">
                         <Insignia color="apoyo">Version {p.version}</Insignia>
-                        <Interruptor marcado={p.detalle?.hecho_con_ia || false} alCambiar={() => {}} etiqueta={es('publicaciones_hecho_ia')} />
+                        <div className="flex items-center gap-2">
+                          {p.pieza_id ? <InsigniaOriginalidad piezaId={p.pieza_id} marcaId={marca?.id || 0} /> : null}
+                          <Interruptor marcado={p.detalle?.hecho_con_ia || false} alCambiar={() => {}} etiqueta={es('publicaciones_hecho_ia')} />
+                        </div>
                       </div>
                       <p className="text-xs text-texto-suave mb-2">{es('publicaciones_ia_ayuda')}</p>
                       <p className="text-sm text-texto whitespace-pre-line">{p.texto}</p>
