@@ -61,6 +61,27 @@ def exportar_paquete(
             .first()
         )
 
+    # P16 Parte 3: revision final completa ANTES de exportar. Si el Revisor
+    # dice "bloqueado", no se exporta (regla: humano decide, nada sale sin
+    # pasar; la excepcion unica es la lista_permitida de la marca).
+    from .originalidad import revisar_pieza
+
+    if pieza is not None and pieza.tipo != "secuencia":
+        revision = revisar_pieza(db, pieza, texto=pub.texto, idioma=idioma)
+        if revision["resultado"] == "bloqueado":
+            db.rollback()
+            raise ValueError(t("bloqueado_no_exportar", idioma))
+        # La procedencia refleja el resultado del Revisor.
+        try:
+            from ..models import Procedencia
+
+            proc = db.query(Procedencia).filter(Procedencia.pieza_id == pieza.id).order_by(Procedencia.id.desc()).first()
+            if proc is not None:
+                proc.resultado_revisor = revision["resultado"]
+                db.commit()
+        except Exception:
+            db.rollback()
+
     detalle = pub.detalle or {}
     hora_sugerida = str(detalle.get("hora_sugerida", "") or "")
     hashtags = list(pub.hashtags or [])
@@ -120,6 +141,20 @@ def exportar_paquete(
         pub.texto + ("\n\n" + " ".join(hashtags) if hashtags else ""),
         encoding="utf-8",
     )
+
+    # P16 Parte 4: el paquete exportado incluye la procedencia legible.
+    if pieza is not None:
+        from .originalidad import leer_procedencia, procedencia_a_markdown
+
+        proc = leer_procedencia(db, pieza.id)
+        if proc is not None:
+            (carpeta / "procedencia.json").write_text(
+                json.dumps(proc, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            (carpeta / "procedencia.md").write_text(
+                procedencia_a_markdown(proc), encoding="utf-8"
+            )
+            manifest["procedencia"] = proc
 
     paquete.ruta = str(carpeta)
     db.commit()
