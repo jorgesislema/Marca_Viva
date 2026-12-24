@@ -221,6 +221,22 @@ class DescartarComentario(BaseModel):
     idioma: str = "es"
 
 
+# ------------------------------------------------------------------ P15
+class ChatMensajeCrear(BaseModel):
+    texto: str = ""
+    imagen_base64: str = ""
+    imagen_nombre: str = ""
+    idioma: str = "es"
+
+
+class ChatMensajeSalida(BaseModel):
+    id: int
+    rol: str
+    texto: str = ""
+    imagen_ruta: str = ""
+    creado_en: str = ""
+
+
 # ------------------------------------------------------------------ P08
 class ProducirBrief(BaseModel):
     brief_id: int
@@ -275,4 +291,44 @@ class PublicarRed(BaseModel):
     pieza_id: int
     texto_id: int
     programacion: dict[str, Any] = Field(default_factory=dict)
+    idioma: str = "es"
+
+
+# ------------------------------------------------------------------ P16
+class ListaBloqueoCrear(BaseModel):
+    termino: str = Field(min_length=1, max_length=200)
+    tipo: str = Field(default="marca", max_length=30)
+    nota: str = ""
+
+
+class ListaPermitidaCrear(BaseModel):
+    termino: str = Field(min_length=1, max_length=200)
+
+
+class RevisionDecision(BaseModel):
+    decision: str = Field(pattern="^(corregir|seguir)$")
+    razon: str = ""
+
+
+# ------------------------------------------------------------------ P15 asistente
+class SesionCrear(BaseModel):
+    idioma: str = "es"
+
+
+class MensajeAsistente(BaseModel):
+    texto: str = ""
+    accion: str = ""  # "" | no_se | aprobar | editar
+    idioma: str = "es"
+
+
+class CandidatosSolicitud(BaseModel):
+    aprobado_gasto: bool = False
+    idioma: str = "es"
+
+
+class CandidatoElegir(BaseModel):
+    ruta: str = Field(min_length=1)
+
+
+class CrearMarcaAsistente(BaseModel):
     idioma: str = "es"
