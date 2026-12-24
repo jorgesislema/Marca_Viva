@@ -97,8 +97,13 @@ export function AvisoError({ mensaje }) {
 export function CintaSimulado() {
   const { es } = useApp()
   return (
-    <div className="bg-acento/90 text-texto text-center text-sm font-medium py-1.5 px-4" role="status">
-      {es('modo_prueba')}
-    </div>
+    <span
+      role="status"
+      title={es('modo_prueba')}
+      className="inline-flex items-center gap-1 rounded-full bg-acento/15 text-acento border border-acento/30 text-[11px] font-semibold px-2.5 py-1 whitespace-nowrap"
+    >
+      <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-acento" />
+      {es('modo_prueba_corto')}
+    </span>
   )
 }
