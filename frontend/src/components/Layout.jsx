@@ -3,6 +3,8 @@
 
 import { NavLink, Outlet } from 'react-router-dom'
 import { useApp } from '../store.jsx'
+import { SelectorMarca } from './SelectorMarca.jsx'
+import { CintaSimulado } from './ui.jsx'
 
 const RUTAS = [
   { clave: 'nav_inicio', ruta: '/', icono: '🏠' },
@@ -11,6 +13,7 @@ const RUTAS = [
   { clave: 'nav_estudio', ruta: '/estudio', icono: '🎬' },
   { clave: 'nav_publicaciones', ruta: '/publicaciones', icono: '✍️' },
   { clave: 'nav_comentarios', ruta: '/comentarios', icono: '💬' },
+  { clave: 'nav_chat', ruta: '/chat', icono: '🖼️' },
   { clave: 'nav_biblioteca', ruta: '/biblioteca', icono: '🗂️' },
   { clave: 'nav_calendario', ruta: '/calendario', icono: '📅' },
   { clave: 'nav_redes', ruta: '/redes', icono: '🔗' },
@@ -20,7 +23,7 @@ const RUTAS = [
 function SelectorTemaIdioma() {
   const { tema, setTema, idioma, setIdioma, es } = useApp()
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 flex-wrap">
       <select
         aria-label={es('idioma')}
         value={idioma}
@@ -40,6 +43,7 @@ function SelectorTemaIdioma() {
         <option value="oscuro">{es('tema_oscuro')}</option>
         <option value="sistema">{es('tema_sistema')}</option>
       </select>
+      <CintaSimulado />
     </div>
   )
 }
@@ -74,9 +78,13 @@ export function Layout() {
     <div className="min-h-screen bg-fondo text-texto">
       {/* Menu lateral (PC) y superior */}
       <aside className="hidden md:flex md:flex-col fixed inset-y-0 left-0 w-60 bg-menu border-r border-borde p-4 gap-2">
-        <div className="flex items-center gap-2 mb-4">
+        <div className="flex items-center gap-2 mb-3">
           <span className="text-2xl" aria-hidden="true">☕</span>
           <span className="font-bold text-lg text-primario">{t.app_nombre}</span>
+        </div>
+        {/* Selector de marca activa: toda la app sabe en que proyecto trabaja. */}
+        <div className="mb-3">
+          <SelectorMarca />
         </div>
         <nav className="flex flex-col gap-1 flex-1">
           <Enlaces />
@@ -86,9 +94,12 @@ export function Layout() {
 
       <div className="md:pl-60">
         {/* Barra superior en movil */}
-        <header className="md:hidden sticky top-0 z-20 bg-menu border-b border-borde px-4 py-2 flex items-center justify-between">
-          <span className="font-bold text-primario">{t.app_nombre}</span>
-          <SelectorTemaIdioma />
+        <header className="md:hidden sticky top-0 z-20 bg-menu border-b border-borde px-4 py-2 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="font-bold text-primario">{t.app_nombre}</span>
+            <SelectorTemaIdioma />
+          </div>
+          <SelectorMarca />
         </header>
 
         <main className="p-4 md:p-6 pb-24 md:pb-6 max-w-6xl mx-auto">
@@ -97,7 +108,7 @@ export function Layout() {
 
         {/* Menu inferior (celular) */}
         <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 bg-menu border-t border-borde px-2 py-1 flex justify-around">
-          {RUTAS.slice(0, 5).map((r) => (
+          {RUTAS.slice(0, 6).map((r) => (
             <NavLink
               key={r.ruta}
               to={r.ruta}
