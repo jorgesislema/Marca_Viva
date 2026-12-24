@@ -1,6 +1,7 @@
 // Marcas (P10): lista y asistente "Crear marca" de 5 pasos (P03).
 
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { get, post } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Boton, Entrada, Interruptor, AvisoError, EstadoVacio } from '../components/ui.jsx'
@@ -15,6 +16,7 @@ const PASOS = [
 
 export default function Marcas() {
   const { es, setMarca } = useApp()
+  const nav = useNavigate()
   const [marcas, setMarcas] = useState([])
   const [abierto, setAbierto] = useState(false)
   const [paso, setPaso] = useState(0)
@@ -33,12 +35,26 @@ export default function Marcas() {
     rasgos_invariables: 'gorra, expresion',
     plataformas: 'instagram',
     ancla_base64: '',
+    ancla_mime: 'image/png',
+    ancla_hash: '',
   })
 
   const cargar = () => get('/api/marcas').then(setMarcas).catch(() => {})
   useEffect(() => { cargar() }, [])
 
   const cambiar = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }))
+
+  // SHA-256 de los bytes decodificados: coincide con el hash del servidor
+  // (P03 ancla inmutable). Confirma visualmente que esa imagen es la referencia.
+  async function sha256Base64(b64) {
+    try {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+      const buf = await crypto.subtle.digest('SHA-256', bytes)
+      return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    } catch {
+      return ''
+    }
+  }
 
   const crear = async () => {
     setEnviando(true)
@@ -73,7 +89,12 @@ export default function Marcas() {
 
   const subirAncla = (archivo) => {
     const lector = new FileReader()
-    lector.onload = () => cambiar('ancla_base64', String(lector.result).split(',')[1] || '')
+    lector.onload = async () => {
+      const base64 = String(lector.result).split(',')[1] || ''
+      cambiar('ancla_base64', base64)
+      cambiar('ancla_mime', archivo.type || 'image/png')
+      cambiar('ancla_hash', await sha256Base64(base64))
+    }
     lector.readAsDataURL(archivo)
   }
 
@@ -81,9 +102,17 @@ export default function Marcas() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <Titulo>{es('marca_lista')}</Titulo>
-        <Boton onClick={() => { setAbierto(!abierto); setExito('') }}>
-          {es('accion_crear')}
-        </Boton>
+        <div className="flex gap-2 flex-wrap">
+          <Boton variante="secundario" onClick={() => nav('/asistente')}>
+            {es('asistente_titulo')}
+          </Boton>
+          <Boton
+            variante={abierto ? 'fantasma' : 'primario'}
+            onClick={() => { setAbierto(!abierto); setExito(''); setError(''); setPaso(0) }}
+          >
+            {abierto ? es('accion_cancelar') : es('accion_crear')}
+          </Boton>
+        </div>
       </div>
 
       {exito && <div className="bg-exito/10 border border-exito/30 text-exito rounded-xl px-4 py-3">{exito}</div>}
@@ -116,6 +145,7 @@ export default function Marcas() {
               </Entrada>
               <Entrada etiqueta={es('crear_marca_tono')}>
                 <input value={form.tono_texto} onChange={(e) => cambiar('tono_texto', e.target.value)}
+                  placeholder={es('crear_marca_tono_ph')}
                   className="w-full min-h-[44px] rounded-xl border border-borde bg-fondo px-3 text-texto" />
               </Entrada>
             </div>
@@ -144,7 +174,22 @@ export default function Marcas() {
                 <input type="file" accept="image/*" onChange={(e) => e.target.files[0] && subirAncla(e.target.files[0])}
                   className="w-full text-sm text-texto file:mr-3 file:rounded-lg file:border-0 file:bg-secundario file:text-white file:px-4 file:py-2 file:min-h-[44px]" />
               </Entrada>
-              {form.ancla_base64 && <p className="text-sm text-exito">✓</p>}
+              {form.ancla_base64 && (
+                <div className="flex items-center gap-3">
+                  <img
+                    src={`data:${form.ancla_mime};base64,${form.ancla_base64}`}
+                    alt={es('crear_marca_ancla')}
+                    className="w-20 h-20 rounded-xl border border-borde object-cover"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-texto-suave">{es('crear_marca_ancla_hash')}</p>
+                    <p className="text-xs font-mono text-texto break-all" title={form.ancla_hash || ''}>
+                      {form.ancla_hash ? `${form.ancla_hash.slice(0, 12)}…${form.ancla_hash.slice(-12)}` : '…'}
+                    </p>
+                    <p className="text-sm text-exito">✓</p>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
