@@ -42,6 +42,22 @@ class Gobernador:
         self.config = config or get_config()
 
     # ------------------------------------------------------------- consultas
+    def creditos_usados(self, marca_id: int | None = None) -> float:
+        """Creditos consumidos (suma de `cantidad`).
+
+        `marca_id=None` suma TODAS las marcas (tope global). Con marca_id
+        suma solo esa marca. Los trabajos en cola registran cantidad=0, asi
+        que solo cuentan los pasos que realmente corrieron.
+        """
+        consulta = select(func.coalesce(func.sum(Consumo.cantidad), 0.0))
+        if marca_id is not None:
+            consulta = consulta.where(Consumo.marca_id == marca_id)
+        return float(self.db.scalar(consulta) or 0.0)
+
+    def creditos_restantes(self, marca_id: int | None = None) -> float:
+        """Creditos que quedan hasta el tope duro (nunca negativo)."""
+        return max(0.0, self.config.settings.creditos_max_totales - self.creditos_usados(marca_id))
+
     def video_restantes(self, marca_id: int) -> int:
         """Creditos de video que quedan (tope duro)."""
         usados = (
@@ -84,9 +100,15 @@ class Gobernador:
         costo_estimado: float,
         aprobado_para_gasto: bool = False,
         idioma: str = "es",
+        cantidad: float = 1.0,
     ) -> Autorizacion:
         """Decide si un paso puede correr. Nunca permite sobregirar."""
         cfg = self.config.settings
+
+        # 0. Tope duro de creditos totales (P16). Nunca se pasa: si este paso
+        # haria superar CREDITOS_MAX_TOTALES, se bloquea ANTES de gastar.
+        if cantidad > 0 and self.creditos_usados() + cantidad > cfg.creditos_max_totales:
+            return Autorizacion(False, "creditos_agotados", t("creditos_agotados", idioma))
 
         # 1. Tope duro de video.
         if tipo == "video" and self.video_restantes(marca_id) <= 0:
