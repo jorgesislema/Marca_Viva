@@ -2,6 +2,7 @@
 // esqueletos de carga y estados vacios amables. Sin textos fijos.
 
 import { useApp } from '../store.jsx'
+import { useNavigate } from 'react-router-dom'
 
 export function Boton({ children, variante = 'primario', icono, ariaLabel, className = '', ...props }) {
   const base = 'inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl font-medium transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento disabled:opacity-50 disabled:cursor-not-allowed'
@@ -85,11 +86,37 @@ export function Entrada({ etiqueta, children }) {
   )
 }
 
-export function AvisoError({ mensaje }) {
+export function AvisoError({ mensaje, alReintentar }) {
+  const { es } = useApp()
   if (!mensaje) return null
   return (
-    <div className="bg-error/10 border border-error/30 text-error rounded-xl px-4 py-3 text-sm">
-      {mensaje}
+    <div className="bg-error/10 border border-error/30 text-error rounded-xl px-4 py-3 text-sm space-y-2">
+      <p>{mensaje}</p>
+      <Boton
+        variante="fantasma"
+        className="text-xs px-3 py-1"
+        onClick={alReintentar || (() => window.location.reload())}
+      >
+        {es('reintentar')}
+      </Boton>
+    </div>
+  )
+}
+
+// P20 T1: tarjeta unica cuando no hay marca (todas las pantallas salvo
+// Ajustes y el propio Asistente). Nunca una pantalla vacia en silencio.
+export function TarjetaSinMarca() {
+  const { es } = useApp()
+  const nav = useNavigate()
+  return (
+    <div className="flex justify-center py-16 px-2">
+      <Tarjeta className="max-w-md w-full text-center space-y-3">
+        <h2 className="text-2xl font-semibold text-texto">{es('sin_marca_titulo')}</h2>
+        <p className="text-texto-suave">{es('sin_marca_texto')}</p>
+        <Boton className="w-full min-h-[52px] text-base" onClick={() => nav('/asistente')}>
+          {es('sin_marca_boton')}
+        </Boton>
+      </Tarjeta>
     </div>
   )
 }
