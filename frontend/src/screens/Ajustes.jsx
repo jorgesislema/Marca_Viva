@@ -12,6 +12,8 @@ function ListaBloqueo() {
   const [nuevo, setNuevo] = useState('')
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
+  const [enriqueciendo, setEnriqueciendo] = useState(false)
+  const [resultado, setResultado] = useState('')
 
   const cargar = () => {
     setCargando(true)
@@ -30,6 +32,25 @@ function ListaBloqueo() {
   const borrar = async (id) => {
     try { await del(`/api/lista-bloqueo/${id}`); cargar() } catch { setError(es('error_generico')) }
   }
+  // Paso 6 P16B: "Enriquecer ahora" pide confirmar el gasto (aprobado_gasto).
+  const enriquecer = async () => {
+    if (!window.confirm(es('p16b_confirmar_enriquecer'))) return
+    setEnriqueciendo(true)
+    setResultado('')
+    try {
+      const r = await post('/api/lista-bloqueo/semilla/enriquecer', { limite: 0, aprobado_gasto: true })
+      if (r.ok) {
+        setResultado(`${es('p16b_enriquecer_ok')} ${r.con_datos ?? 0}/${r.procesadas ?? 0}`)
+      } else {
+        setResultado(r.error_legible || es('error_generico'))
+      }
+      cargar()
+    } catch (e) {
+      setResultado(e?.mensaje || es('error_generico'))
+    } finally {
+      setEnriqueciendo(false)
+    }
+  }
 
   return (
     <div className="space-y-2 mt-3">
@@ -42,6 +63,12 @@ function ListaBloqueo() {
         />
         <Boton onClick={agregar}>{es('originalidad_agregar')}</Boton>
       </div>
+      <div className="flex gap-2">
+        <Boton onClick={enriquecer} disabled={enriqueciendo} variante="secundario">
+          {enriqueciendo ? es('cargando') : es('p16b_enriquecer_ahora')}
+        </Boton>
+      </div>
+      {resultado && <p className="text-sm text-texto">{resultado}</p>}
       {cargando ? <Esqueleto lineas={3} /> : (
         <ul className="space-y-1">
           {terminos.map((t) => (
@@ -249,6 +276,11 @@ export default function Ajustes() {
             {ctxDev.modo_simulado ? es('context_dev_modo_simulado') : es('context_dev_modo_real')}
             {' · '}{es('context_dev_costo')}: {ctxDev.brand_costo ?? 10} cr/marca
           </p>
+          {ctxDev.requiere_revision && (
+            <p className="text-sm text-acento mt-3 border border-borde rounded-xl px-3 py-2">
+              {es('p16b_revision_pendiente')}
+            </p>
+          )}
         </Tarjeta>
       )}
     </div>
