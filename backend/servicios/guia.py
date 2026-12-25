@@ -313,12 +313,34 @@ def armar_plan(
     return plan
 
 
-def crear_lista(db, proyecto_id: int, plan: dict[str, Any]) -> dict[str, Any]:
-    """Paso 3: escribe la lista de prompts (version 1) y la guarda en JSON."""
+def crear_lista(db, proyecto_id: int, plan: dict[str, Any], aprobado_gasto: bool = False) -> dict[str, Any]:
+    """Paso 3: escribe las escenas (P21 T3) y guarda la lista en JSON."""
     proyecto = db.get(Proyecto, proyecto_id)
     if proyecto is None:
         raise ValueError("Proyecto no encontrado.")
-    # Congelar la anterior si estaba abierta (crear version siguiente).
+
+    cantidad = int(plan.get("cantidad") or 6)
+    duracion = float(plan.get("duracion") or 3)
+    personaje = db.query(Personaje).filter_by(marca_id=proyecto.marca_id).first()
+    ficha = _ficha_personaje(personaje)
+    marca = db.get(Marca, proyecto.marca_id)
+    nombre_marca = marca.nombre if marca is not None else "[COMPLETAR: marca]"
+    brand_kit = {
+        "marca": nombre_marca,
+        "tono": getattr(marca, "tono_texto", "") if marca else "",
+        "paleta": getattr(marca, "paleta", {}) if marca else {},
+    }
+
+    # P21 T2: contexto e historia son cosas distintas. El resumen aprobado es
+    # solo lectura; las escenas las escribe el escritor desde la historia.
+    paso_datos = dict(_paso_actual(db, proyecto).datos or {})
+    contexto, historia = _contexto_y_historia(paso_datos)
+
+    # Generar ANTES de crear la lista: si la IA falla, no queda lista a medias.
+    escenas, modo_escenas = escribir_escenas(
+        contexto, historia, proyecto.tipo, cantidad, ficha, brand_kit, aprobado_gasto
+    )
+
     previa = db.query(ListaPrompts).filter_by(proyecto_id=proyecto_id).order_by(
         ListaPrompts.version.desc()
     ).first()
@@ -327,33 +349,22 @@ def crear_lista(db, proyecto_id: int, plan: dict[str, Any]) -> dict[str, Any]:
     db.add(lista)
     db.flush()
 
-    cantidad = int(plan.get("cantidad") or 6)
-    duracion = float(plan.get("duracion") or 3)
-    personaje = db.query(Personaje).filter_by(marca_id=proyecto.marca_id).first()
-    ficha = _ficha_personaje(personaje)
-    marca = db.get(Marca, proyecto.marca_id)
-    nombre_marca = marca.nombre if marca is not None else "[COMPLETAR: marca]"
-
-    # Las acciones salen de la idea/resumen aprobado (no genericas). Si la idea
-    # trajo un guion con "Accion:", manda el guion; si no, el resumen aprobado.
-    paso_datos = dict(_paso_actual(db, proyecto).datos or {})
-    acciones = _acciones_desde(paso_datos, cantidad)
-
     filas: list[ListaFila] = []
-    for i in range(1, cantidad + 1):
-        accion = acciones[i - 1]
-        prompt = (
-            f"Toma {i}: {accion} "
-            f"Encuadre: {_ENCUADRES[(i - 1) % len(_ENCUADRES)]}. "
-            f"Marca segun su Brand Kit ({nombre_marca}). "
-            f"Personaje segun la Ficha ({ficha}). No describir rasgos."
-        )
-        segundo = f"0 a {max(1, int(duracion))} s: {accion}." if proyecto.tipo == "video" else ""
+    for i, esc in enumerate(escenas, 1):
+        accion = esc["que_pasa"]
+        if proyecto.tipo == "video":
+            mitad = max(1, int(duracion) // 2)
+            segundo = esc.get("segundo_a_segundo") or (
+                f"0 a {mitad} s: {accion}. "
+                f"{mitad} a {max(mitad + 1, int(duracion))} s: continua el movimiento."
+            )
+        else:
+            segundo = esc.get("segundo_a_segundo") or ""
         fila = ListaFila(
-            lista_id=lista.id, numero=i, que_pasa=accion, prompt_imagen=prompt,
-            segundo_a_segundo=segundo,
+            lista_id=lista.id, numero=i, que_pasa=accion,
+            prompt_imagen=esc["prompt_imagen"], segundo_a_segundo=segundo,
             empieza_desde="ancla" if i == 1 else "ultimo_cuadro_anterior",
-            sonido_texto="" if proyecto.tipo == "set_publicitario" else "[COMPLETAR: voz]",
+            sonido_texto=esc.get("texto_voz") or ("" if proyecto.tipo == "set_publicitario" else "[COMPLETAR: voz]"),
             costo=0.0, estado="pendiente",
         )
         db.add(fila)
@@ -366,29 +377,175 @@ def crear_lista(db, proyecto_id: int, plan: dict[str, Any]) -> dict[str, Any]:
     _avanzar_paso(db, proyecto, 3)
     db.commit()
     return {"lista": {"id": lista.id, "version": version},
+            "escenas_modo": modo_escenas,
             "filas": [_fila_salida(f) for f in filas]}
 
 
-def _acciones_desde(datos: dict, cantidad: int) -> list[str]:
-    """Acciones para la lista desde el guion pegado o el resumen aprobado."""
-    idea = datos.get("idea") or ""
-    del_guion = [a.strip() for a in re.findall(r"(?i)Accion\s*:\s*([^.\n]*?)(?:\.|\n|$)", idea) if a.strip()]
-    resumen = []
-    for linea in datos.get("resumen") or []:
-        texto = str(linea).strip()
-        # Quitar la etiqueta "Para quien:" etc. y quedarse con el contenido.
-        if ":" in texto:
-            texto = texto.split(":", 1)[1].strip()
-        if texto and not texto.startswith("[COMPLETAR"):
-            resumen.append(texto)
-    base = del_guion or resumen
-    acciones: list[str] = []
-    for i in range(1, cantidad + 1):
-        if i - 1 < len(base):
-            acciones.append(base[i - 1])
-        else:
-            acciones.append(f"La parte {i} presenta la escena con movimiento suave.")
-    return acciones
+_ETIQUETAS_NO_ESCENA = ("para quien", "que debe sentir", "lugar", "al inicio", "que pasa", "empieza con")
+
+
+def _contexto_y_historia(datos: dict[str, Any]) -> tuple[dict[str, str], str]:
+    """Separa contexto (no es escena) de historia (si da escenas) (P21 T2)."""
+    contexto = {
+        k: str(datos.get(k) or "").strip()
+        for k in ("para_quien", "que_sentir", "lugar", "duracion", "cta")
+    }
+    partes = [str(datos.get("idea") or "").strip()]
+    for k in ("inicio", "final"):
+        v = str(datos.get(k) or "").strip()
+        if v and v not in partes[0]:
+            partes.append(v)
+    historia = ". ".join(p.rstrip(". ") for p in partes if p)
+    return contexto, historia
+
+
+def _prompt_concreto(accion: str, contexto: dict[str, str], marca_nombre: str, indice: int) -> str:
+    lugar = (contexto.get("lugar") or "el espacio de la marca").strip()
+    encuadre = _ENCUADRES[(indice - 1) % len(_ENCUADRES)]
+    return (
+        f"{lugar} con luz natural, {encuadre}: {accion}. "
+        f"Marca {marca_nombre} segun su Brand Kit. "
+        "El personaje de referencia, sin describirlo."
+    )
+
+
+def _validar_escenas(crudas: Any) -> list[dict[str, Any]] | None:
+    if not isinstance(crudas, list) or not crudas:
+        return None
+    salida: list[dict[str, Any]] = []
+    for e in crudas:
+        if not isinstance(e, dict):
+            return None
+        que = str(e.get("que_pasa") or "").strip()
+        prompt = str(e.get("prompt_imagen") or "").strip()
+        if not que or not prompt:
+            return None
+        if que.lower().startswith(_ETIQUETAS_NO_ESCENA):
+            return None
+        salida.append({
+            "que_pasa": que,
+            "prompt_imagen": prompt,
+            "texto_voz": str(e.get("texto_voz") or "")[:200],
+            "segundo_a_segundo": str(e.get("segundo_a_segundo") or ""),
+        })
+    return salida
+
+
+def _escenas_desde_dataset(tipo: str, cantidad: int, marca_nombre: str, historia: str) -> list[dict[str, Any]]:
+    """Modo simulado P21: historias de ejemplo por tipo, adaptadas solo con
+    el nombre de la marca."""
+    ruta = PROJECT_ROOT / "dataset" / "escenas_ejemplo" / f"{tipo}.json"
+    historias: list[dict[str, Any]] = []
+    if ruta.exists():
+        try:
+            datos = json.loads(ruta.read_text(encoding="utf-8"))
+            historias = [h for h in datos.get("historias", []) if h.get("escenas")]
+        except Exception:
+            historias = []
+    if not historias:
+        return [{
+            "que_pasa": "El personaje de referencia presenta el producto.",
+            "prompt_imagen": _prompt_concreto(
+                "El personaje de referencia presenta el producto.", {}, marca_nombre, 1
+            ),
+            "texto_voz": "",
+        }] * cantidad
+    idx = (sum(historia.encode("utf-8", errors="ignore")) + len(historia)) % len(historias)
+    plantilla = historias[idx].get("escenas") or []
+    escenas: list[dict[str, Any]] = []
+    while len(escenas) < cantidad:
+        for e in plantilla:
+            if len(escenas) >= cantidad:
+                break
+            escenas.append({
+                "que_pasa": str(e.get("que_pasa") or "").replace("{marca}", marca_nombre),
+                "prompt_imagen": str(e.get("prompt_imagen") or "").replace("{marca}", marca_nombre),
+                "texto_voz": str(e.get("texto_voz") or "").replace("{marca}", marca_nombre),
+            })
+    return escenas[:cantidad]
+
+
+def _escenas_real(
+    contexto: dict[str, str], historia: str, tipo: str, cantidad: int,
+    ficha: str, brand_kit: dict[str, Any], marca_nombre: str,
+) -> list[dict[str, Any]] | str | None:
+    """Llama al modelo de texto configurado. Devuelve escenas, 'error' si el
+    JSON vino mal tras 1 reintento, o None si no hay proveedor real (stub)."""
+    from ..adaptadores.cadena import get_cadena
+
+    prompt = (
+        f"Escribe {cantidad} escenas para un proyecto {tipo} de la marca {marca_nombre}. "
+        "UNA accion por escena (que_pasa maximo 15 palabras), orden inicio-medio-final, "
+        "la escena N empieza donde termino la N-1, sin marcas ni personajes ajenos. "
+        f"Contexto (NO son escenas, solo guian la escritura): {json.dumps(contexto, ensure_ascii=False)}. "
+        f"Historia (esto SI da las escenas): {historia}. "
+        f"Ficha (referencias, no describir rasgos): {ficha}. "
+        f"Brand Kit: {json.dumps(brand_kit, ensure_ascii=False)}. "
+        "El personaje se nombra 'el personaje de referencia' y NO se describe. "
+        'Responde SOLO con JSON {"escenas":[{"que_pasa":"...","prompt_imagen":"...","texto_voz":"..."}]}'
+    )
+    for _intento in range(2):
+        r = get_cadena("texto").ejecutar(instrucciones=prompt)
+        if not r.ok:
+            return None
+        crudo = (r.datos.get("texto") or "").strip()
+        try:
+            limpio = crudo.strip().strip("`")
+            if limpio.lower().startswith("json"):
+                limpio = limpio[4:].strip()
+            datos = json.loads(limpio)
+            validadas = _validar_escenas(datos.get("escenas") if isinstance(datos, dict) else None)
+            if validadas:
+                return validadas[:cantidad]
+        except Exception:
+            continue
+    return "error"
+
+
+def escribir_escenas(
+    contexto: dict[str, str],
+    historia: str,
+    tipo: str,
+    cantidad: int,
+    ficha: str,
+    brand_kit: dict[str, Any],
+    aprobado_gasto: bool = False,
+) -> tuple[list[dict[str, Any]], str]:
+    """Escritor de escenas (P21 T3). Devuelve (escenas, modo).
+
+    Modos: guion (texto del usuario respetado), real (modelo de texto con
+    gasto aprobado), simulado (dataset) o plantillas (real sin proveedor).
+    """
+    marca_nombre = str((brand_kit or {}).get("marca") or "[COMPLETAR: marca]")
+    cantidad = max(1, int(cantidad or 6))
+
+    del_guion = [
+        a.strip() for a in re.findall(r"(?i)Accion\s*:\s*([^.\n]*?)(?:\.|\n|$)", historia or "") if a.strip()
+    ]
+    if del_guion:
+        return (
+            [
+                {
+                    "que_pasa": a,
+                    "prompt_imagen": _prompt_concreto(a, contexto, marca_nombre, i + 1),
+                    "texto_voz": " ".join(a.split()[:20]),
+                }
+                for i, a in enumerate(del_guion)
+            ],
+            "guion",
+        )
+
+    if not get_config().modo_simulado:
+        if not aprobado_gasto:
+            raise ValueError("IA_REAL_SIN_APROBAR")
+        res = _escenas_real(contexto, historia, tipo, cantidad, ficha, brand_kit, marca_nombre)
+        if res == "error":
+            raise ValueError("La IA no devolvio las escenas en un formato valido. Intenta de nuevo.")
+        if res:
+            return res, "real"
+        return _escenas_desde_dataset(tipo, cantidad, marca_nombre, historia), "plantillas"
+
+    return _escenas_desde_dataset(tipo, cantidad, marca_nombre, historia), "simulado"
 
 
 def _ficha_personaje(personaje: Optional[Personaje]) -> str:
