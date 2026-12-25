@@ -8,6 +8,7 @@ crear; se duplica como otro tipo si la persona se equivoca. La carpeta vive en
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import shutil
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..config import PROJECT_ROOT
-from ..models import Marca, Pieza, Proyecto, PublicacionTexto
+from ..models import Ajuste, Marca, Pieza, Proyecto, PublicacionTexto
 
 TIPOS_PROYECTO = ("video", "secuencia_animacion", "set_publicitario")
 
@@ -74,6 +75,102 @@ def nombre_limpio(nombre: str) -> str:
     n = n.lower()
     n = re.sub(r"[^a-z0-9]+", "-", n).strip("-")
     return n[:60] or "proyecto"
+
+
+# Mensajes fijos de carpeta (P21, ES; el frontend los mapea a EN por clave).
+MSG_CARPETA_NO_ESCRIBIR = "No puedo escribir en esa carpeta. Elige otra."
+MSG_CARPETA_SISTEMA = "Esa carpeta es del sistema. Elige una tuya, por ejemplo Documentos."
+MSG_CARPETA_SIN_ESPACIO = "Falta espacio en ese disco. Elige otra carpeta."
+CLAVE_AJUSTE_CARPETA = "carpeta_proyectos"
+_UN_GB = 1024 * 1024 * 1024
+
+
+def carpeta_default() -> Path:
+    """Carpeta del programa por defecto: storage/proyectos/ (P18/P21)."""
+    return _raiz_proyectos()
+
+
+def obtener_carpeta_base(db: Any) -> Path:
+    """Carpeta base elegida en Ajustes, o la del programa si no hay eleccion."""
+    fila = db.get(Ajuste, CLAVE_AJUSTE_CARPETA)
+    if fila is not None and (fila.valor or "").strip():
+        return Path(fila.valor.strip())
+    return carpeta_default()
+
+
+def validar_carpeta_base(ruta: str | Path) -> Path:
+    """Valida la carpeta elegida (P21): existe/creable, escribible, >=1 GB
+    libre y no es del sistema ni de red ni la raiz del programa fuera de
+    storage/. Devuelve la ruta absoluta resuelta."""
+    texto = str(ruta or "").strip()
+    if not texto:
+        raise ValueError(MSG_CARPETA_NO_ESCRIBIR)
+    if texto.startswith("\\\\") or texto.startswith("//"):
+        raise ValueError(MSG_CARPETA_SISTEMA)
+    try:
+        resuelta = Path(texto).expanduser().resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(MSG_CARPETA_NO_ESCRIBIR) from exc
+    # Raiz de un disco (C:\), Windows y Program Files.
+    normal = str(resuelta).lower().replace("/", "\\")
+    if (
+        str(resuelta) == resuelta.anchor
+        or len(resuelta.parts) <= 1
+        or normal.endswith("\\windows")
+        or "\\program files" in normal
+        or normal.startswith("\\")
+    ):
+        raise ValueError(MSG_CARPETA_SISTEMA)
+    # Dentro del repo del programa solo vale bajo storage/.
+    raiz_repo = PROJECT_ROOT.resolve()
+    storage = (PROJECT_ROOT / "storage").resolve()
+    try:
+        resuelta.relative_to(raiz_repo)
+        dentro_repo = True
+    except ValueError:
+        dentro_repo = False
+    if dentro_repo and not resuelta.is_relative_to(storage):
+        raise ValueError(MSG_CARPETA_SISTEMA)
+    if resuelta.exists() and resuelta.is_file():
+        raise ValueError(MSG_CARPETA_NO_ESCRIBIR)
+    try:
+        resuelta.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ValueError(MSG_CARPETA_NO_ESCRIBIR) from exc
+    prueba = resuelta / ".marcaviva_prueba.tmp"
+    try:
+        prueba.write_text("ok", encoding="utf-8")
+        prueba.unlink()
+    except OSError as exc:
+        raise ValueError(MSG_CARPETA_NO_ESCRIBIR) from exc
+    try:
+        if shutil.disk_usage(resuelta).free < _UN_GB:
+            raise ValueError(MSG_CARPETA_SIN_ESPACIO)
+    except OSError as exc:
+        raise ValueError(MSG_CARPETA_NO_ESCRIBIR) from exc
+    return resuelta
+
+
+def guardar_carpeta_base(db: Any, ruta: str) -> Path:
+    """Valida y guarda la carpeta elegida en la tabla ajuste (no en .env)."""
+    resuelta = validar_carpeta_base(ruta)
+    fila = db.get(Ajuste, CLAVE_AJUSTE_CARPETA)
+    if fila is None:
+        db.add(Ajuste(clave=CLAVE_AJUSTE_CARPETA, valor=str(resuelta), actualizado_en=_ahora()))
+    else:
+        fila.valor = str(resuelta)
+        fila.actualizado_en = _ahora()
+    db.commit()
+    return resuelta
+
+
+def restablecer_carpeta_base(db: Any) -> Path:
+    """Vuelve a la carpeta del programa (storage/proyectos/)."""
+    fila = db.get(Ajuste, CLAVE_AJUSTE_CARPETA)
+    if fila is not None:
+        db.delete(fila)
+        db.commit()
+    return carpeta_default()
 
 
 def _carpeta_unica(base: Path, fecha: str, limpio: str) -> Path:
@@ -194,8 +291,14 @@ def crear_proyecto(
     formato: str = "",
     idea: str = "",
     brief_id: int | None = None,
+    carpeta_base: str = "",
 ) -> Proyecto:
-    """Crea la carpeta del proyecto y el registro. Sin gasto real."""
+    """Crea la carpeta del proyecto y el registro. Sin gasto real.
+
+    La carpeta vive en `<base>/<nombre-limpio-marca>/<fecha>_<nombre>/`, donde
+    `<base>` es la elegida para este proyecto (`carpeta_base`), la de Ajustes
+    o `storage/proyectos/` por defecto (P21).
+    """
     if tipo not in TIPOS_PROYECTO:
         raise ValueError(f"Tipo de proyecto invalido: {tipo}")
     marca = db.get(Marca, marca_id)
@@ -206,13 +309,19 @@ def crear_proyecto(
 
     limpio = nombre_limpio(nombre)
     fecha = _ahora().strftime("%Y-%m-%d")
-    base = _raiz_proyectos() / str(marca_id)
+    if (carpeta_base or "").strip():
+        base_raiz = validar_carpeta_base(carpeta_base)
+    else:
+        base_raiz_guardada = obtener_carpeta_base(db)
+        if not base_raiz_guardada.exists():
+            raise ValueError("La carpeta elegida ya no existe. Elige otra carpeta.")
+        base_raiz = validar_carpeta_base(base_raiz_guardada)
+    base = base_raiz / nombre_limpio(marca.nombre)
     base.mkdir(parents=True, exist_ok=True)
-    # La ruta debe quedar DENTRO de storage/proyectos/ (sin .. ni absolutas).
+    # La ruta del proyecto queda DENTRO de la carpeta base elegida (P21).
     carpeta = _carpeta_unica(base, fecha, limpio).resolve()
-    raiz = base.resolve()
-    if not str(carpeta).startswith(str(raiz)):
-        raise ValueError("La ruta del proyecto quedo fuera de storage/proyectos/.")
+    if not carpeta.is_relative_to(base.resolve()):
+        raise ValueError("La ruta del proyecto quedo fuera de la carpeta elegida.")
     try:
         _crear_subcarpetas(carpeta, tipo)
     except OSError as exc:
@@ -259,6 +368,7 @@ def duplicar_proyecto(db: Any, proyecto_id: int, tipo_nuevo: str) -> Proyecto:
         plataformas=origen.plataformas, cantidad=origen.cantidad,
         formato=getattr(origen, "formato", "") or "",
         idea=origen.idea, brief_id=origen.brief_id,
+        carpeta_base=str(Path(origen.carpeta_ruta).parent.parent) if origen.carpeta_ruta else "",
     )
     # Copia los archivos del brief y las referencias (no los resultados).
     carpeta_origen = Path(origen.carpeta_ruta)
@@ -321,7 +431,7 @@ def restaurar_proyecto(db: Any, proyecto_id: int) -> bool:
         (p for p in papelera.iterdir() if p.is_dir() and (p.name == nombre_carpeta or p.name.startswith(nombre_carpeta + "-"))),
         key=lambda p: p.stat().st_mtime, reverse=True,
     ) if papelera.exists() else []
-    destino = _raiz_proyectos() / str(proyecto.marca_id) / nombre_carpeta
+    destino = Path(proyecto.carpeta_ruta) if proyecto.carpeta_ruta else _raiz_proyectos() / nombre_carpeta
     destino.parent.mkdir(parents=True, exist_ok=True)
     if destino.exists():
         n = 2
@@ -336,6 +446,48 @@ def restaurar_proyecto(db: Any, proyecto_id: int) -> bool:
     proyecto.actualizado_en = _ahora()
     db.commit()
     return True
+
+
+def guardar_referencias(db: Any, proyecto_id: int, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Guarda imagenes de referencia del usuario en 01_referencias (P18/P19).
+
+    Acepta imagenes en base64 (subidas desde el asistente) o una nota con la
+    ruta que la persona pego (queda en referencias.txt). El nombre se limpia
+    para que nunca salga de la carpeta del proyecto.
+    """
+    proyecto = db.get(Proyecto, proyecto_id)
+    if proyecto is None:
+        raise ValueError("Proyecto no encontrado.")
+    carpeta = Path(proyecto.carpeta_ruta) / "01_referencias"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    guardadas: list[str] = []
+    notas: list[str] = []
+    for item in items or []:
+        nombre = str(item.get("nombre") or "referencia")
+        seguro = re.sub(r"[^A-Za-z0-9._-]", "_", Path(nombre).name).strip("._") or "referencia"
+        contenido = str(item.get("contenido_base64") or "")
+        if contenido:
+            datos_b64 = contenido.split(",", 1)[-1] if contenido.startswith("data:") else contenido
+            try:
+                crudo = base64.b64decode(datos_b64, validate=False)
+            except Exception as exc:
+                raise ValueError("La imagen no se pudo leer.") from exc
+            destino = carpeta / seguro
+            n = 2
+            while destino.exists():
+                destino = carpeta / f"{seguro}-{n}"
+                n += 1
+            destino.write_bytes(crudo)
+            guardadas.append(destino.name)
+        nota = str(item.get("nota") or "").strip()
+        if nota:
+            notas.append(f"{seguro}: {nota}")
+            guardadas.append(seguro)
+    if notas:
+        ruta_notas = carpeta / "referencias.txt"
+        previo = ruta_notas.read_text(encoding="utf-8") if ruta_notas.exists() else ""
+        ruta_notas.write_text(previo + "\n".join(notas) + "\n", encoding="utf-8")
+    return {"guardadas": guardadas, "carpeta": str(carpeta)}
 
 
 def abrir_carpeta(db: Any, proyecto_id: int) -> Optional[str]:
