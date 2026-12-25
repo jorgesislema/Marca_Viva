@@ -140,6 +140,34 @@ class Brief(Base):
     recordatorio_enviado: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
+class Proyecto(Base):
+    """Proyecto: tipo de trabajo y carpeta propia (P18).
+
+    Tipos: `video` | `secuencia_animacion` | `set_publicitario`. El tipo NO se
+    cambia despues de crear; se duplica como otro tipo si la persona se equivoca.
+    La carpeta vive en `storage/proyectos/<marca>/<AAAA-MM-DD>_<nombre-limpio>/`.
+    """
+
+    __tablename__ = "proyecto"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    marca_id: Mapped[int] = mapped_column(ForeignKey("marca.id"), nullable=False, index=True)
+    nombre: Mapped[str] = mapped_column(String(120), nullable=False)
+    nombre_limpio: Mapped[str] = mapped_column(String(60), nullable=False)
+    tipo: Mapped[str] = mapped_column(String(30), nullable=False)  # video | secuencia_animacion | set_publicitario
+    estado: Mapped[str] = mapped_column(String(30), default="borrador", nullable=False)
+    carpeta_ruta: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    plataformas: Mapped[list[Any] | None] = mapped_column(JSON, default=list)
+    cantidad: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    formato: Mapped[str] = mapped_column(String(10), default="", nullable=False)
+    idea: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    brief_id: Mapped[int | None] = mapped_column(ForeignKey("brief.id"))
+    gasto_creditos: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    gasto_dinero: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+    actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
 class Pieza(Base):
     __tablename__ = "pieza"
     __table_args__ = (
@@ -149,6 +177,8 @@ class Pieza(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     marca_id: Mapped[int] = mapped_column(ForeignKey("marca.id"), nullable=False, index=True)
+    # P18: proyecto al que pertenece (opcional; "Importado" para lo preexistente).
+    proyecto_id: Mapped[int | None] = mapped_column(ForeignKey("proyecto.id"))
     brief_id: Mapped[int | None] = mapped_column(ForeignKey("brief.id"))
     # P06: pieza hija que nace de otra (registro de procedencia).
     pieza_padre_id: Mapped[int | None] = mapped_column(ForeignKey("pieza.id"))
@@ -185,8 +215,18 @@ class Toma(Base):
     escena: Mapped[str] = mapped_column(Text, default="", nullable=False)
     accion: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     encuadre: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    # Guion segundo a segundo de la toma (P08 reglas, P17 Tarea 2).
+    texto: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # Duracion en segundos (nunca mas de VIDEO_SEGUNDOS_MAX_TOMA).
+    duracion: Mapped[float] = mapped_column(Float, default=3.0, nullable=False)
     prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
     keyframe_ruta: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    # Ultimo cuadro de la toma (para la siguiente toma: continuidad).
+    keyframe_final_ruta: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    # Puntaje de continuidad contra la toma anterior (P17 Tarea 2).
+    continuidad: Mapped[float | None] = mapped_column(Float)
+    # Detalle por aspecto: {posicion, pose, objetos, ropa} (P08/P17 T2).
+    continuidad_detalle: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
     # "pasa" | "escalada" | "aprobada" | "rechazada"
     estado: Mapped[str] = mapped_column(String(30), default="pasa", nullable=False)
     intentos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -202,6 +242,8 @@ class PublicacionTexto(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     marca_id: Mapped[int] = mapped_column(ForeignKey("marca.id"), nullable=False, index=True)
+    # P18: proyecto al que pertenece (opcional).
+    proyecto_id: Mapped[int | None] = mapped_column(ForeignKey("proyecto.id"))
     pieza_id: Mapped[int | None] = mapped_column(ForeignKey("pieza.id"))
     plataforma: Mapped[str] = mapped_column(String(60), nullable=False)
     texto: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -508,3 +550,73 @@ class SesionAsistenteMarca(Base):
     estado: Mapped[str] = mapped_column(String(20), default="en_curso", nullable=False)  # en_curso | completa | abandonada
     idioma: Mapped[str] = mapped_column(String(5), default="es", nullable=False)
     actualizada_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
+class GuiaPaso(Base):
+    """Un paso de la Guia de creacion (P19).
+
+    Pasos por tipo: video/animacion 1 Idea ... 8 Paquete; set_publicitario
+    1 Idea ... 8 Paquete (con Textos en el 4). `datos` guarda respuestas de la
+    entrevista, plan, lista aprobada o resultado. `estado`: pendiente | en_curso
+    | aprobado | hecho | rechazado.
+    """
+
+    __tablename__ = "guia_paso"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    proyecto_id: Mapped[int] = mapped_column(ForeignKey("proyecto.id"), nullable=False, index=True)
+    paso: Mapped[int] = mapped_column(Integer, nullable=False)
+    estado: Mapped[str] = mapped_column(String(20), default="pendiente", nullable=False)
+    datos: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
+    aprobado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
+class ListaPrompts(Base):
+    """Lista de prompts aprobada (o en edicion) de un proyecto (P19).
+
+    Cada version queda guardada; al aprobar se `congela` con fecha y numero de
+    version. Un cambio posterior crea la version siguiente (no se pierde la
+    anterior).
+    """
+
+    __tablename__ = "lista_prompts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    proyecto_id: Mapped[int] = mapped_column(ForeignKey("proyecto.id"), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    tipo: Mapped[str] = mapped_column(String(30), default="video", nullable=False)
+    congelada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
+class ListaFila(Base):
+    """Una fila de la lista de prompts (una parte: toma o pieza) (P19).
+
+    `que_pasa`: una sola accion (regla P08). `prompt_imagen` no describe al
+    personaje (se re-referencia con la Ficha). `segundo_a_segundo` solo en
+    video. `empieza_desde`: imagen de referencia o ultimo cuadro anterior.
+    `estado`: pendiente | aprobado | hecho | rechazado. `marcada_revisor` la
+    bloquea si el Revisor de Originalidad hallo una marca ajena.
+    """
+
+    __tablename__ = "lista_fila"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lista_id: Mapped[int] = mapped_column(ForeignKey("lista_prompts.id"), nullable=False, index=True)
+    numero: Mapped[int] = mapped_column(Integer, nullable=False)
+    que_pasa: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    prompt_imagen: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    segundo_a_segundo: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    empieza_desde: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    sonido_texto: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    costo: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    estado: Mapped[str] = mapped_column(String(20), default="pendiente", nullable=False)
+    intentos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    marcada_revisor: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    resultado_ruta: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    puntajes: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
+    continuidad: Mapped[float | None] = mapped_column(Float)
+    continuidad_detalle: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
+    gasto: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
