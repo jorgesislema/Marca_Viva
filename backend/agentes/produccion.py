@@ -40,7 +40,7 @@ from ..adaptadores.cadena import get_cadena
 from ..config import PROJECT_ROOT, get_config
 from ..gobernador import Gobernador
 from ..idiomas import t
-from ..models import Brief, FichaSonora, Marca, PerfilEntrega, Personaje, Pieza, Toma
+from ..models import Brief, FichaSonora, Marca, PerfilEntrega, Personaje, Pieza, Proyecto, Toma
 from ..servicios.boveda import archivo_ancla
 from ..servicios.pasos import ejecutar_paso
 
@@ -129,16 +129,20 @@ class Produccion:
         tomas: list[Toma] = []
         escaladas: list[Toma] = []
         avisos: list[str] = []
-        for i, (escena, accion, encuadre) in enumerate(tomas_spec, 1):
+        toma_anterior: Optional[Toma] = None
+        for i, spec in enumerate(tomas_spec, 1):
             toma, aviso = self._generar_toma(
                 marca_id, secuencia.id, brief, personaje, ancla, vista,
-                i, escena, accion, encuadre, umbral, max_intentos, idioma,
+                i, spec["escena"], spec["accion"], spec["encuadre"],
+                spec["texto"], spec["duracion"], umbral, max_intentos, idioma,
+                toma_anterior,
             )
             tomas.append(toma)
             if aviso:
                 avisos.append(aviso)
             if toma.estado == "escalada":
                 escaladas.append(toma)
+            toma_anterior = toma
 
         secuencia.detalle = dict(secuencia.detalle or {})
         secuencia.detalle["escaladas"] = len(escaladas)
@@ -185,29 +189,76 @@ class Produccion:
         )
 
     # ---------------------------------------------------------- tomas
-    def _dividir_guion(self, guion: str) -> list[tuple[str, str, str]]:
-        """Guion -> 4 a 10 tomas (escena, accion, encuadre). Sin inventar."""
+    def _dividir_guion(self, guion: str) -> list[dict[str, Any]]:
+        """Guion -> 4 a 10 tomas (escena, accion, encuadre, texto s-s, duracion).
+
+        Regla P08: UNA accion por toma. Si el guion tiene varias "Accion:",
+        cada una es una toma (las acciones extra no se juntan). La escena de
+        cada toma es la "Escena:" mas cercana que la precede; si no hay, queda
+        `[COMPLETAR: escena]`. El guion segundo a segundo se arma con la accion
+        y la duracion (nunca mas de VIDEO_SEGUNDOS_MAX_TOMA). Sin inventar.
+        """
         texto = (guion or "").strip()
+        seg_max = self.config.settings.video_segundos_max_toma
+        duracion = float(min(3.0, seg_max or 3))
         if not texto:
-            return [("Escena: [COMPLETAR: escena]", "La toma se presenta con movimiento suave.", "plano general")]
+            return [self._toma_spec(
+                "Escena: [COMPLETAR: escena]", "La toma se presenta con movimiento suave.",
+                "plano general", duracion,
+            )]
 
-        # 1) por oraciones, 2) por clausulas, 3) por grupos de palabras.
-        partes = [p.strip() for p in re.split(r"[.\n]", texto) if p.strip()]
-        if len(partes) < 4:
-            partes = [p.strip() for p in re.split(r"[.,;]", texto) if p.strip()]
-        if len(partes) < 4:
-            palabras = re.findall(r"\S+", texto)
-            partes = [" ".join(palabras[i:i + 8]) for i in range(0, len(palabras), 8)]
-        partes = [p for p in partes if p][:10]
-        if not partes:
-            partes = ["Escena: [COMPLETAR: escena]"]
+        acciones_m = list(re.finditer(r"(?i)Accion\s*:\s*([^.\n]*?)(?:\.|\n|$)", texto))
+        escenas_m = list(re.finditer(r"(?i)Escena\s*\w*\s*:\s*([^.\n]*?)(?:\.|\n|$)", texto))
+        acciones = [m.group(1).strip() for m in acciones_m if m.group(1).strip()]
+        escenas = [(m.start(), m.group(1).strip()) for m in escenas_m if m.group(1).strip()]
 
-        tomas: list[tuple[str, str, str]] = []
-        for i, parte in enumerate(partes):
-            encuadre = _ENCUADRES[i % len(_ENCUADRES)]
-            accion = f"La toma {i + 1} se presenta en {encuadre} con movimiento de camara suave."
-            tomas.append((parte, accion, encuadre))
-        return tomas
+        if not acciones:
+            # Sin "Accion:" explicita: dividir por oraciones (comportamiento previo).
+            partes = [p.strip() for p in re.split(r"[.\n]", texto) if p.strip()]
+            if len(partes) < 4:
+                partes = [p.strip() for p in re.split(r"[.,;]", texto) if p.strip()]
+            if len(partes) < 4:
+                palabras = re.findall(r"\S+", texto)
+                partes = [" ".join(palabras[i:i + 8]) for i in range(0, len(palabras), 8)]
+            partes = [p for p in partes if p][:10]
+            if not partes:
+                partes = ["Escena: [COMPLETAR: escena]"]
+            tomas: list[dict[str, Any]] = []
+            for parte in partes:
+                encuadre = _ENCUADRES[len(tomas) % len(_ENCUADRES)]
+                accion = f"La toma {len(tomas) + 1} se presenta con movimiento de camara suave."
+                tomas.append(self._toma_spec(parte, accion, encuadre, duracion))
+            return tomas[:10]
+
+        # Una accion por toma: cada "Accion:" es una toma. La escena de cada
+        # accion es la "Escena:" mas cercana que la precede en el texto.
+        tomas = []
+        for idx, m in enumerate(acciones_m):
+            accion = m.group(1).strip()
+            if not accion:
+                continue
+            escena = "Escena: [COMPLETAR: escena]"
+            for pos, texto_escena in escenas:
+                if pos < m.start():
+                    escena = texto_escena
+                else:
+                    break
+            encuadre = _ENCUADRES[len(tomas) % len(_ENCUADRES)]
+            tomas.append(self._toma_spec(escena, accion, encuadre, duracion))
+        return tomas[:10]
+
+    def _toma_spec(
+        self, escena: str, accion: str, encuadre: str, duracion: float
+    ) -> dict[str, Any]:
+        """Arma la spec de una toma con su guion segundo a segundo."""
+        seg = max(1, int(duracion))
+        return {
+            "escena": escena,
+            "accion": accion,
+            "encuadre": encuadre,
+            "duracion": duracion,
+            "texto": f"0 a {seg} s: {accion}.",
+        }
 
     def _generar_toma(
         self,
@@ -221,15 +272,25 @@ class Produccion:
         escena: str,
         accion: str,
         encuadre: str,
+        texto: str,
+        duracion: float,
         umbral: float,
         max_intentos: int,
         idioma: str,
+        toma_anterior: Optional[Toma] = None,
     ) -> tuple[Toma, Optional[str]]:
         referencias = [r for r in (ancla, vista) if r][:4]
+        # P08-3: la toma N>1 incluye el ultimo keyframe aprobado de la anterior
+        # como referencia de lugar y pose (maximo 4 referencias).
+        keyframe_anterior = toma_anterior.keyframe_ruta if toma_anterior else ""
+        if keyframe_anterior and len(referencias) < 4:
+            referencias.append(keyframe_anterior)
         prompt = f"Toma {numero}: {escena}. {accion}. Encuadre: {encuadre}."
 
         aviso: Optional[str] = None
         ultimo_puntajes: dict[str, float] = {}
+        ultima_continuidad: Optional[float] = None
+        ultimo_detalle: Optional[dict[str, Any]] = None
         keyframe = ""
         intentos = 0
         estado = "escalada"
@@ -243,46 +304,64 @@ class Produccion:
             if not r.ok or not r.datos.get("ruta"):
                 return (
                     self._toma(marca_id, pieza_id, numero, escena, accion, encuadre,
-                               prompt, "", "escalada", intentos, umbral, {}, referencias,
+                               texto, duracion, prompt, "", "", None, None, "escalada",
+                               intentos, umbral, {}, referencias,
                                t("no_mantener_personaje", idioma)),
                     t("no_mantener_personaje", idioma),
                 )
             keyframe = r.datos["ruta"]
-            ultimo_puntajes = self._puntuar(keyframe, personaje)
-
-            if not ultimo_puntajes:
-                # Sin ficha que validar: pasa directo.
-                estado = "pasa"
-                break
-            if min(ultimo_puntajes.values()) >= umbral:
-                estado = "pasa"
-                break
-
-            # Algun rasgo bajo el umbral: regenerar con correccion.
-            falla = min(ultimo_puntajes, key=ultimo_puntajes.get)
-            aviso = t("corrijo_toma", idioma).format(
-                n=numero, rasgo=falla, i=intentos + 1, max=max_intentos
+            ultimo_puntajes, ultima_continuidad, ultimo_detalle = self._puntuar(
+                keyframe, personaje, keyframe_anterior
             )
+
+            # Personaje (rasgos) y continuidad contra la toma anterior (P17 T2).
+            falla_personaje = bool(ultimo_puntajes) and min(ultimo_puntajes.values()) < umbral
+            falla_continuidad = (
+                toma_anterior is not None
+                and ultima_continuidad is not None
+                and ultima_continuidad < umbral
+            )
+            if not falla_personaje and not falla_continuidad:
+                estado = "pasa"
+                break
+
+            # Algo bajo el umbral: regenerar con correccion.
+            if falla_continuidad:
+                aviso = t("toma_no_sigue", idioma).format(n=numero, anterior=toma_anterior.numero)
+                falla = "continuidad"
+            else:
+                falla = min(ultimo_puntajes, key=ultimo_puntajes.get)
+                aviso = t("corrijo_toma", idioma).format(
+                    n=numero, rasgo=falla, i=intentos + 1, max=max_intentos
+                )
 
         if estado != "pasa":
             motivo = t("no_mantener_personaje", idioma)
             fallas = {k: v for k, v in ultimo_puntajes.items() if v < umbral}
+            if falla_continuidad:
+                fallas["continuidad"] = ultima_continuidad
             motivo = f"{motivo} Rasgos: {fallas}"
 
         return (
             self._toma(marca_id, pieza_id, numero, escena, accion, encuadre,
-                       prompt, keyframe, estado, intentos, umbral, ultimo_puntajes,
-                       referencias, motivo if estado == "escalada" else ""),
+                       texto, duracion, prompt, keyframe, keyframe,
+                       ultima_continuidad, ultimo_detalle, estado, intentos, umbral,
+                       ultimo_puntajes, referencias,
+                       motivo if estado == "escalada" else ""),
             aviso,
         )
 
     def _toma(
-        self, marca_id, pieza_id, numero, escena, accion, encuadre, prompt,
-        keyframe, estado, intentos, umbral, puntajes, referencias, motivo
+        self, marca_id, pieza_id, numero, escena, accion, encuadre, texto,
+        duracion, prompt, keyframe, keyframe_final, continuidad, continuidad_detalle,
+        estado, intentos, umbral, puntajes, referencias, motivo
     ) -> Toma:
         toma = Toma(
             marca_id=marca_id, pieza_id=pieza_id, numero=numero, escena=escena,
-            accion=accion, encuadre=encuadre, prompt=prompt, keyframe_ruta=keyframe,
+            accion=accion, encuadre=encuadre, texto=texto, duracion=duracion,
+            prompt=prompt, keyframe_ruta=keyframe,
+            keyframe_final_ruta=keyframe_final, continuidad=continuidad,
+            continuidad_detalle=continuidad_detalle or {},
             estado=estado, intentos=intentos, umbral=umbral,
             puntajes=puntajes, referencias=referencias, motivo_escalado=motivo,
         )
@@ -290,15 +369,27 @@ class Produccion:
         self.db.flush()
         return toma
 
-    def _puntuar(self, keyframe: str, personaje: Optional[Personaje]) -> dict[str, float]:
-        """Puntaje POR RASGO (0-1) contra la Ficha del Personaje (P08-4)."""
+    def _puntuar(
+        self, keyframe: str, personaje: Optional[Personaje], imagen_anterior: str = ""
+    ) -> tuple[dict[str, float], Optional[float], Optional[dict[str, Any]]]:
+        """Puntaje POR RASGO (0-1) contra la Ficha + continuidad (P08-4, P17 T2).
+
+        Devuelve (puntajes, continuidad, continuidad_detalle). `continuidad`
+        solo si hay `imagen_anterior` (toma N>1): posicion, pose, objetos, ropa.
+        """
         if personaje is None:
-            return {}
-        r = get_cadena("vision").ejecutar(imagen=keyframe, ficha=personaje)
+            return {}, None, None
+        r = get_cadena("vision").ejecutar(
+            imagen=keyframe, ficha=personaje, imagen_anterior=imagen_anterior
+        )
         if not r.ok:
-            return {}
+            return {}, None, None
         puntajes = r.datos.get("puntajes") or {}
-        return {k: float(v) for k, v in puntajes.items() if isinstance(v, (int, float))}
+        p = {k: float(v) for k, v in puntajes.items() if isinstance(v, (int, float))}
+        cont = r.datos.get("continuidad")
+        cont = float(cont) if cont is not None else None
+        detalle = r.datos.get("continuidad_detalle")
+        return p, cont, detalle if isinstance(detalle, dict) else None
 
     def _vista_canonica(self, personaje: Optional[Personaje]) -> str:
         if personaje is None:
@@ -340,6 +431,12 @@ class Produccion:
             aprobadas = [to for to in tomas if to.estado == "pasa"]
         if not aprobadas:
             raise ValueError("No hay tomas aprobadas para animar.")
+
+        # P18: una secuencia_animacion no usa video IA (solo ffmpeg gratis).
+        if modo == "ia" and secuencia.proyecto_id:
+            proyecto = self.db.get(Proyecto, secuencia.proyecto_id)
+            if proyecto is not None and proyecto.tipo == "secuencia_animacion":
+                raise ValueError("Una secuencia de animacion no usa video IA.")
 
         if modo == "ia":
             return self._animar_ia(marca_id, secuencia, aprobadas, aprobado_para_gasto, idioma)
