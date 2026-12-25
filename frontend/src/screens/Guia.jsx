@@ -56,7 +56,7 @@ export default function Guia() {
 
   const responder = async (valorPersonalizado) => {
     if (!pregunta) return
-    const valor = valorPersonalizado !== undefined ? valorPersonalizado : respuesta
+    const valor = typeof valorPersonalizado === 'string' ? valorPersonalizado : respuesta
     try {
       const r = await post(`/api/proyectos/${proyectoId}/guia/respuesta`, {
         clave: pregunta.clave, valor,
@@ -78,14 +78,24 @@ export default function Guia() {
     } catch (e) { setError(e.message || es('error_generico')) }
   }
 
-  const crearLista = async () => {
+  const crearLista = async (aprobadoForzado = false) => {
+    const iaOk = aprobadoForzado || (() => {
+      try { return localStorage.getItem(`mv_ia_ok_${proyectoId}`) === '1' } catch { return false }
+    })()
     try {
       const r = await post(`/api/proyectos/${proyectoId}/lista`, {
         plan: { ...(plan || {}), cantidad: Number(cantidadPlan) || (plan?.cantidad || 6) },
+        aprobado_gasto: iaOk,
       })
-      setAviso(es('guia_lista'))
+      setAviso(r.escenas_modo && r.escenas_modo !== 'real' ? es('escenas_modo_prueba') : es('guia_lista'))
       cargar()
-    } catch (e) { setError(e.message || es('error_generico')) }
+    } catch (e) {
+      if (String(e.message || '').includes('IA_REAL_SIN_APROBAR') && window.confirm(es('asistente_ia_confirmar'))) {
+        try { localStorage.setItem(`mv_ia_ok_${proyectoId}`, '1') } catch { /* sin storage */ }
+        return crearLista(true)
+      }
+      setError(e.message || es('error_generico'))
+    }
   }
 
   const aprobarLista = async () => {
@@ -238,7 +248,7 @@ export default function Guia() {
                 onChange={(e) => setRespuesta(e.target.value)}
                 className="w-full min-h-[44px] rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
               />
-              <Boton onClick={responder} disabled={!respuesta}>{es('guia_respuesta_btn')}</Boton>
+              <Boton onClick={() => responder()} disabled={!respuesta}>{es('guia_respuesta_btn')}</Boton>
             </div>
           )}
           {estado.datos?.resumen && (
