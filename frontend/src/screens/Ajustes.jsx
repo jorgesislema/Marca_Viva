@@ -132,12 +132,17 @@ function Politica() {
 export default function Ajustes() {
   const { es, idioma, setIdioma, tema, setTema, marca } = useApp()
   const [gob, setGob] = useState(null)
+  const [ctxDev, setCtxDev] = useState(null)
   const [salud, setSalud] = useState(null)
   const [cargando, setCargando] = useState(true)
 
   useEffect(() => {
-    Promise.all([get('/api/salud'), marca ? get(`/api/marcas/${marca.id}/gobernador`) : Promise.resolve(null)])
-      .then(([s, g]) => { setSalud(s); setGob(g) })
+    Promise.all([
+      get('/api/salud'),
+      marca ? get(`/api/marcas/${marca.id}/gobernador`) : Promise.resolve(null),
+      get('/api/context-dev/creditos').catch(() => null),
+    ])
+      .then(([s, g, c]) => { setSalud(s); setGob(g); setCtxDev(c) })
       .catch(() => {})
       .finally(() => setCargando(false))
   }, [marca])
@@ -224,6 +229,28 @@ export default function Ajustes() {
         <Titulo>{es('originalidad_titulo')}</Titulo>
         <PestanasOriginalidad />
       </Tarjeta>
+
+      {ctxDev && (
+        <Tarjeta>
+          <Titulo>{es('ajustes_context_dev')}</Titulo>
+          <div className="grid grid-cols-2 gap-4 mt-3">
+            <div>
+              <p className="text-sm text-texto-suave">{es('context_dev_usados')}</p>
+              <p className="text-xl font-bold text-texto">{ctxDev.usados ?? 0}</p>
+            </div>
+            <div>
+              <p className="text-sm text-texto-suave">{es('context_dev_restantes')}</p>
+              <p className="text-xl font-bold text-texto">
+                {ctxDev.restantes ?? 0} / {ctxDev.tope_duro ?? 5000}
+              </p>
+            </div>
+          </div>
+          <p className="text-xs text-texto-suave mt-2">
+            {ctxDev.modo_simulado ? es('context_dev_modo_simulado') : es('context_dev_modo_real')}
+            {' · '}{es('context_dev_costo')}: {ctxDev.brand_costo ?? 10} cr/marca
+          </p>
+        </Tarjeta>
+      )}
     </div>
   )
 }
