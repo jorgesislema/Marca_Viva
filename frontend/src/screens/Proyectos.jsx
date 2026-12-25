@@ -7,6 +7,7 @@ import { get, post, del } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Boton, Insignia, AvisoError, EstadoVacio, Esqueleto, Entrada } from '../components/ui.jsx'
 import { SelectorMarca } from '../components/SelectorMarca.jsx'
+import FormularioProyecto from './FormularioProyecto.jsx'
 
 const TIPOS = ['video', 'secuencia_animacion', 'set_publicitario']
 
@@ -33,183 +34,6 @@ function nombreLimpio(nombre) {
 
 const PLATAFORMAS = ['youtube', 'shorts', 'instagram', 'tiktok', 'facebook']
 const FORMATOS = { video: ['16:9', '9:16'], secuencia_animacion: ['16:9', '9:16'], set_publicitario: ['1:1', '9:16', '16:9'] }
-
-function AsistenteNuevo({ alCrear }) {
-  const { es, marca } = useApp()
-  const navigate = useNavigate()
-  const [paso, setPaso] = useState(1)
-  const [tipo, setTipo] = useState('video')
-  const [nombre, setNombre] = useState('')
-  const [idea, setIdea] = useState('')
-  const [plataformas, setPlataformas] = useState(['youtube'])
-  const [formato, setFormato] = useState('16:9')
-  const [cantidad, setCantidad] = useState(6)
-  const [error, setError] = useState('')
-  const [creando, setCreando] = useState(false)
-  const [creditosInfo, setCreditosInfo] = useState(null)
-
-  // Paso 6: creditos reales del gobernador (con respaldo 0/5 si falla).
-  useEffect(() => {
-    if (paso !== 6 || !marca) return
-    get(`/api/marcas/${marca.id}/gobernador`)
-      .then((g) => setCreditosInfo({
-        usados: g?.creditos_usados ?? g?.usados ?? 0,
-        max: g?.creditos_max_totales ?? g?.max ?? 5,
-      }))
-      .catch(() => setCreditosInfo({ usados: 0, max: 5 }))
-  }, [paso, marca])
-
-  const fecha = new Date().toISOString().slice(0, 10)
-  const rutaPreview = `storage/proyectos/${marca?.id || '<marca>'}/${fecha}_${nombreLimpio(nombre)}/`
-  const esSet = tipo === 'set_publicitario'
-
-  const siguiente = () => setPaso((p) => Math.min(6, p + 1))
-  const anterior = () => setPaso((p) => Math.max(1, p - 1))
-
-  const crear = async () => {
-    if (!marca) { setError(es('error_generico')); return }
-    setCreando(true)
-    setError('')
-    try {
-      const p = await post(`/api/marcas/${marca.id}/proyectos`, {
-        nombre, tipo, plataformas, cantidad, formato, idea,
-      })
-      alCrear(p)
-      navigate(`/estudio?proyecto=${p.id}`)
-    } catch (e) {
-      const msg = String(e.message || '')
-      setError(msg.includes('espacio') || msg.includes('carpeta') ? es('proyectos_carpeta_error') : msg)
-    } finally {
-      setCreando(false)
-    }
-  }
-
-  const togglePlataforma = (p) => {
-    setPlataformas((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]))
-  }
-
-  return (
-    <Tarjeta>
-      <div className="flex items-center justify-between mb-4">
-        <Titulo>{es('proyectos_nuevo')}</Titulo>
-        <Insignia>{es('proyectos_paso').replace('{n}', paso)}</Insignia>
-      </div>
-      <AvisoError mensaje={error} />
-
-      {/* Paso 1: tipo */}
-      {paso === 1 && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {TIPOS.map((t) => (
-            <button
-              key={t}
-              onClick={() => { setTipo(t); setCantidad(t === 'set_publicitario' ? 3 : 6) }}
-              className={`text-left rounded-2xl border p-4 min-h-[44px] transition-colors ${tipo === t ? 'border-primario bg-primario/10' : 'border-borde hover:bg-tarjeta'}`}
-            >
-              <p className="font-medium text-texto">{es(tipoClave(t))}</p>
-              <p className="text-xs text-texto-suave mt-1">{es(tipoDesc(t))}</p>
-              <p className="text-[11px] text-texto-suave mt-2">
-                {t === 'video' ? es('proyectos_costo_video') : es('proyectos_costo_solo_imagenes')}
-              </p>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Paso 2: marca y nombre */}
-      {paso === 2 && (
-        <div className="space-y-4">
-          <Entrada etiqueta={es('proyectos_marca')}>
-            <SelectorMarca />
-          </Entrada>
-          <Entrada etiqueta={es('proyectos_nombre')}>
-            <input
-              value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
-              className="w-full min-h-[44px] rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
-              placeholder={es('proyectos_nombre')}
-            />
-          </Entrada>
-          {nombre && <p className="text-xs text-texto-suave">{es('proyectos_ruta')}: {rutaPreview}</p>}
-        </div>
-      )}
-
-      {/* Paso 3: idea */}
-      {paso === 3 && (
-        <div className="space-y-2">
-          <Entrada etiqueta={es('proyectos_idea')}>
-            <textarea
-              value={idea}
-              onChange={(e) => setIdea(e.target.value)}
-              rows={4}
-              className="w-full rounded-xl border border-borde bg-fondo px-3 py-2 text-sm text-texto"
-              placeholder={es('proyectos_idea')}
-            />
-          </Entrada>
-        </div>
-      )}
-
-      {/* Paso 4: donde se publica */}
-      {paso === 4 && (
-        <div className="space-y-4">
-          <Entrada etiqueta={es('proyectos_plataformas')}>
-            <div className="flex flex-wrap gap-2">
-              {PLATAFORMAS.map((p) => (
-                <button
-                  key={p}
-                  onClick={() => togglePlataforma(p)}
-                  className={`min-h-[44px] px-3 rounded-xl border text-sm ${plataformas.includes(p) ? 'border-primario bg-primario/10 text-texto' : 'border-borde text-texto-suave'}`}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-          </Entrada>
-          <Entrada etiqueta={es('proyectos_formato')}>
-            <select
-              value={formato}
-              onChange={(e) => setFormato(e.target.value)}
-              className="min-h-[44px] rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
-            >
-              {(FORMATOS[tipo] || ['16:9']).map((f) => <option key={f} value={f}>{f}</option>)}
-            </select>
-          </Entrada>
-        </div>
-      )}
-
-      {/* Paso 5: cantidad */}
-      {paso === 5 && (
-        <Entrada etiqueta={esSet ? es('proyectos_piezas') : es('proyectos_tomas')}>
-          <input
-            type="number"
-            min={esSet ? 1 : 4}
-            max={esSet ? 20 : 10}
-            value={cantidad}
-            onChange={(e) => setCantidad(Number(e.target.value))}
-            className="w-28 min-h-[44px] rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
-          />
-        </Entrada>
-      )}
-
-      {/* Paso 6: costo y confirmar */}
-      {paso === 6 && (
-        <div className="space-y-4">
-          <p className="text-sm text-texto-suave">{es('proyectos_costo')}: $0 ({es('modo_prueba_corto')})</p>
-          <p className="text-xs text-texto-suave">{es('proyectos_credit_video')
-            .replace('{x}', String(creditosInfo?.usados ?? 0))
-            .replace('{max}', String(creditosInfo?.max ?? 5))}</p>
-          <Boton onClick={crear} disabled={creando || !nombre || !marca} variante="exito">
-            {creando ? '...' : es('proyectos_crear')}
-          </Boton>
-        </div>
-      )}
-
-      <div className="flex justify-between mt-6">
-        {paso > 1 && <Boton variante="fantasma" onClick={anterior}>{es('proyectos_anterior')}</Boton>}
-        {paso < 6 && <Boton onClick={siguiente} disabled={paso === 2 && !nombre}>{es('proyectos_siguiente')}</Boton>}
-      </div>
-    </Tarjeta>
-  )
-}
 
 export default function Proyectos() {
   const { es, marca } = useApp()
@@ -299,7 +123,12 @@ export default function Proyectos() {
   const estadoColor = (estado) => ({ aprobado: 'exito', archivado: 'secundario' }[estado] || 'primario')
 
   if (nuevo) {
-    return <AsistenteNuevo alCrear={() => { setNuevo(false); cargar() }} />
+    return (
+      <FormularioProyecto
+        alCancelar={() => setNuevo(false)}
+        alCreado={() => { setNuevo(false); cargar() }}
+      />
+    )
   }
 
   return (
