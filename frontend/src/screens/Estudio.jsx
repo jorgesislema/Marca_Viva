@@ -1,7 +1,7 @@
 // Estudio (P10): secuencia de tomas, puntajes del validador, Puerta 2.
 
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { get, post } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Boton, Insignia, AvisoError, EstadoVacio, Esqueleto } from '../components/ui.jsx'
@@ -10,6 +10,7 @@ import { InsigniaOriginalidad } from '../components/InsigniaOriginalidad.jsx'
 
 export default function Estudio() {
   const { es, marca } = useApp()
+  const nav = useNavigate()
   const [params] = useSearchParams()
   const [secuencia, setSecuencia] = useState(null)
   const [video, setVideo] = useState(null)
@@ -200,7 +201,14 @@ export default function Estudio() {
           </div>
         )}
 
-        {!cargando && !esSet && !secuencia && <div className="mt-4"><EstadoVacio mensaje={es('empty_sin_datos')} /></div>}
+        {!cargando && !esSet && !secuencia && (
+          <div className="mt-4">
+            <EstadoVacio
+              mensaje={es('vacio_crear_proyecto')}
+              accion={<Boton onClick={() => nav('/proyectos')}>{es('proyectos_nuevo')}</Boton>}
+            />
+          </div>
+        )}
 
         {!cargando && !esSet && secuencia && (
           <>
