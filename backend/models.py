@@ -620,3 +620,18 @@ class ListaFila(Base):
     continuidad_detalle: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
     gasto: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
+class Ajuste(Base):
+    """Ajustes simples del programa (clave/valor, P21).
+
+    Claves: `carpeta_proyectos` (donde se crean las carpetas de proyectos) y
+    `formulario_borrador` (borrador del formulario de proyecto, P22). Se guarda
+    en la base, NO en `.env`.
+    """
+
+    __tablename__ = "ajuste"
+
+    clave: Mapped[str] = mapped_column(String(80), primary_key=True)
+    valor: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
