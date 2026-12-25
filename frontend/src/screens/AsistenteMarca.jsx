@@ -1,16 +1,303 @@
-// AsistenteMarca (P15 asistente): chat que llena la marca en 8 pasos.
-// Izquierda el chat; derecha el borrador en vivo; barra de avance de pasos.
+// Asistente (P15 + P19): sin marca crea la marca en 8 pasos; con marca, el
+// asistente de proyecto pide idea, tipo, imagenes y direccion, crea las
+// carpetas del proyecto y abre la Guia. Sin textos fijos (i18n ES/EN).
 
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { get, post } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Boton, AvisoError, Esqueleto, Insignia } from '../components/ui.jsx'
+import { SelectorMarca } from '../components/SelectorMarca.jsx'
 
 const TOTAL = 8
+const TIPOS_PEL = ['video', 'secuencia_animacion', 'set_publicitario']
 
-export default function AsistenteMarca() {
+function tipoTitulo(tipo) {
+  return {
+    video: 'proyectos_tipo_video',
+    secuencia_animacion: 'proyectos_tipo_secuencia',
+    set_publicitario: 'proyectos_tipo_set',
+  }[tipo] || 'proyectos_tipo_video'
+}
+function tipoDesc(tipo) {
+  return {
+    video: 'proyectos_tipo_video_desc',
+    secuencia_animacion: 'proyectos_tipo_secuencia_desc',
+    set_publicitario: 'proyectos_tipo_set_desc',
+  }[tipo] || 'proyectos_tipo_video_desc'
+}
+
+function nombreLimpioLocal(nombre) {
+  return (nombre || '')
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'proyecto'
+}
+
+// ------------------------------------------------------------ proyecto
+function AsistenteProyecto({ marca }) {
   const { es } = useApp()
+  const nav = useNavigate()
+  const [mensajes, setMensajes] = useState([{ rol: 'asistente', texto: es('asistente_pel_saludo') }])
+  const [paso, setPaso] = useState('idea') // idea | tipo | imagenes | carpeta | listo
+  const [texto, setTexto] = useState('')
+  const [idea, setIdea] = useState('')
+  const [tipo, setTipo] = useState('video')
+  const [imagenes, setImagenes] = useState([])
+  const [carpeta, setCarpeta] = useState('')
+  const [error, setError] = useState('')
+  const [creando, setCreando] = useState(false)
+  const [proyecto, setProyecto] = useState(null)
+  const [baseAjuste, setBaseAjuste] = useState('')
+  const [carpetaBase, setCarpetaBase] = useState('')
+  const [pegadaCarpeta, setPegadaCarpeta] = useState('')
+  const [mostrarPegarCarpeta, setMostrarPegarCarpeta] = useState(false)
+  const finRef = useRef(null)
+
+  useEffect(() => {
+    get('/api/ajustes/carpeta-proyectos')
+      .then((r) => { if (r && r.ruta) setBaseAjuste(r.ruta) })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (finRef.current) finRef.current.scrollIntoView({ behavior: 'smooth' })
+  }, [mensajes])
+
+  const decir = (rol, textoMsj) => setMensajes((prev) => [...prev, { rol, texto: textoMsj }])
+
+  const fecha = new Date().toISOString().slice(0, 10)
+  const carpetaFinal = carpeta.trim() || nombreLimpioLocal(idea).slice(0, 40) || 'mi-proyecto'
+  const baseVigente = carpetaBase || baseAjuste || 'storage/proyectos'
+  const rutaPreview = `${baseVigente}/${nombreLimpioLocal(marca.nombre || 'marca')}/${fecha}_${nombreLimpioLocal(carpetaFinal)}/`
+
+  const elegirVentanaCarpeta = async () => {
+    try {
+      const r = await post('/api/sistema/elegir-carpeta', {})
+      if (r.ruta) setCarpetaBase(r.ruta)
+    } catch {
+      setMostrarPegarCarpeta(true)
+    }
+  }
+
+  const responderIdea = () => {
+    const t = texto.trim()
+    if (!t) return
+    decir('usuario', t)
+    setIdea(t)
+    setCarpeta(nombreLimpioLocal(t).slice(0, 40) || 'mi-proyecto')
+    decir('asistente', es('asistente_pel_idea_ok').replace('{resumen}', t.slice(0, 90)))
+    setTexto('')
+    setPaso('tipo')
+  }
+
+  const elegirTipo = (tt) => {
+    setTipo(tt)
+    decir('usuario', es(tipoTitulo(tt)))
+    decir('asistente', es('asistente_pel_imagenes_q'))
+    setPaso('imagenes')
+  }
+
+  const sinImagenes = () => {
+    decir('usuario', es('asistente_pel_no_tengo'))
+    decir('asistente', es('asistente_pel_carpeta_q'))
+    setPaso('carpeta')
+  }
+
+  const alSubir = (e) => {
+    const f = e.target.files && e.target.files[0]
+    if (!f) return
+    const lector = new FileReader()
+    lector.onload = () => {
+      setImagenes((prev) => [...prev, { nombre: f.name, contenido_base64: String(lector.result || '') }])
+      decir('usuario', es('asistente_pel_imagen_guardada').replace('{nombre}', f.name))
+      decir('asistente', es('asistente_pel_carpeta_q'))
+      setPaso('carpeta')
+    }
+    lector.readAsDataURL(f)
+    e.target.value = ''
+  }
+
+  const usarRuta = () => {
+    const t = texto.trim()
+    if (!t) return
+    setImagenes((prev) => [...prev, { nombre: 'referencia', nota: t }])
+    decir('usuario', t)
+    decir('asistente', es('asistente_pel_carpeta_q'))
+    setTexto('')
+    setPaso('carpeta')
+  }
+
+  const crearCarpetas = async () => {
+    setCreando(true)
+    setError('')
+    try {
+      const p = await post(`/api/marcas/${marca.id}/proyectos`, {
+        nombre: carpetaFinal,
+        tipo,
+        plataformas: [],
+        cantidad: tipo === 'set_publicitario' ? 3 : 6,
+        formato: tipo === 'set_publicitario' ? '1:1' : (tipo === 'video' ? '16:9' : '9:16'),
+        idea,
+        carpeta_base: carpetaBase,
+      })
+      setProyecto(p)
+      if (imagenes.length > 0) {
+        await post(`/api/proyectos/${p.id}/referencias`, { items: imagenes })
+      }
+      // Dejar la idea sembrada en la Guia del proyecto recien creado.
+      try { await post(`/api/proyectos/${p.id}/guia/idea`, { texto: idea }) } catch { /* la Guia puede pedirtela de nuevo */ }
+      decir('usuario', es('asistente_pel_crear_btn'))
+      decir('asistente', es('asistente_pel_carpetas_ok').replace('{ruta}', p.carpeta_ruta))
+      setPaso('listo')
+    } catch (err) {
+      setError(err.message || es('error_generico'))
+    } finally {
+      setCreando(false)
+    }
+  }
+
+  const pasosUi = [
+    { clave: 'idea', etiqueta: 'guia_idea' },
+    { clave: 'tipo', etiqueta: 'proyectos_seleccionar' },
+    { clave: 'imagenes', etiqueta: 'asistente_pel_paso_imagenes' },
+    { clave: 'carpeta', etiqueta: 'asistente_pel_paso_carpeta' },
+    { clave: 'listo', etiqueta: 'guia_paquete' },
+  ]
+  const orden = ['idea', 'tipo', 'imagenes', 'carpeta', 'listo']
+  const indicePaso = orden.indexOf(paso)
+
+  return (
+    <Tarjeta>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <Titulo>{es('nav_guia')}</Titulo>
+        <div className="flex gap-1 flex-wrap">
+          {pasosUi.map((p, i) => (
+            <Insignia key={p.clave} color={i === indicePaso ? 'primario' : i < indicePaso ? 'exito' : 'secundario'}>
+              {es(p.etiqueta)}
+            </Insignia>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-3 max-h-[26rem] overflow-y-auto pr-2 mt-4">
+        {mensajes.map((m, i) => (
+          <div key={i} className={`flex ${m.rol === 'usuario' ? 'justify-end' : 'justify-start'}`}>
+            <div
+              className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm ${
+                m.rol === 'usuario'
+                  ? 'bg-primario text-primario-contraste'
+                  : 'bg-tarjeta border border-borde'
+              }`}
+            >
+              {m.texto}
+            </div>
+          </div>
+        ))}
+        <div ref={finRef} />
+      </div>
+
+      <AvisoError mensaje={error} />
+
+      {paso === 'idea' && (
+        <div className="flex items-end gap-2 mt-4">
+          <textarea
+            value={texto}
+            onChange={(e) => setTexto(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); responderIdea() }
+            }}
+            rows={3}
+            placeholder={es('guia_idea_label')}
+            className="min-h-[44px] flex-1 rounded-xl border border-borde bg-fondo px-3 py-2 text-sm text-texto"
+          />
+          <Boton onClick={responderIdea} disabled={!texto.trim()}>{es('chat_enviar')}</Boton>
+        </div>
+      )}
+
+      {paso === 'tipo' && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
+          {TIPOS_PEL.map((t) => (
+            <button
+              key={t}
+              onClick={() => elegirTipo(t)}
+              className="text-left rounded-2xl border border-borde p-4 min-h-[44px] hover:bg-tarjeta transition-colors"
+            >
+              <p className="font-medium text-texto">{es(tipoTitulo(t))}</p>
+              <p className="text-xs text-texto-suave mt-1">{es(tipoDesc(t))}</p>
+              <p className="text-[11px] text-texto-suave mt-2">
+                {t === 'video' ? es('proyectos_costo_video') : es('proyectos_costo_solo_imagenes')}
+              </p>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {paso === 'imagenes' && (
+        <div className="mt-4 space-y-2">
+          <div className="flex gap-2 flex-wrap items-end">
+            <label className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl font-medium bg-primario text-white cursor-pointer">
+              {es('asistente_pel_subir')}
+              <input type="file" accept="image/*" className="sr-only" onChange={alSubir} />
+            </label>
+            <Boton variante="fantasma" onClick={sinImagenes}>{es('asistente_pel_no_tengo')}</Boton>
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={texto}
+              onChange={(e) => setTexto(e.target.value)}
+              placeholder={es('asistente_pel_usar_ruta')}
+              className="min-h-[44px] flex-1 rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
+            />
+            <Boton variante="secundario" onClick={usarRuta} disabled={!texto.trim()}>{es('asistente_pel_usar_ruta')}</Boton>
+          </div>
+        </div>
+      )}
+
+      {paso === 'carpeta' && (
+        <div className="mt-4 space-y-2">
+          <input
+            value={carpeta}
+            onChange={(e) => setCarpeta(e.target.value)}
+            placeholder={es('proyectos_nombre')}
+            className="w-full min-h-[44px] rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
+          />
+          <p className="text-xs text-texto-suave break-all">{es('carpeta_se_creara_en').replace('{ruta}', rutaPreview)}</p>
+          <div className="flex gap-2 flex-wrap">
+            <Boton variante="fantasma" onClick={elegirVentanaCarpeta}>{es('elegir_otra_carpeta')}</Boton>
+          </div>
+          {carpetaBase && <p className="text-xs text-acento">{es('carpeta_aviso')}</p>}
+          {mostrarPegarCarpeta && (
+            <div className="flex gap-2 flex-wrap">
+              <input
+                value={pegadaCarpeta}
+                onChange={(e) => setPegadaCarpeta(e.target.value)}
+                placeholder={es('carpeta_pegar_ayuda')}
+                className="min-h-[44px] flex-1 rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
+              />
+              <Boton variante="secundario" onClick={() => setCarpetaBase(pegadaCarpeta)} disabled={!pegadaCarpeta.trim()}>
+                {es('guardar_aqui')}
+              </Boton>
+            </div>
+          )}
+          <Boton variante="exito" onClick={crearCarpetas} disabled={creando}>
+            {creando ? '...' : es('asistente_pel_crear_btn')}
+          </Boton>
+        </div>
+      )}
+
+      {paso === 'listo' && proyecto && (
+        <Boton onClick={() => nav(`/proyectos/${proyecto.id}/guia`)} className="mt-4">
+          {es('asistente_pel_abrir_guia')}
+        </Boton>
+      )}
+    </Tarjeta>
+  )
+}
+
+// ------------------------------------------------------------ marca (P15)
+function AsistenteMarcaOriginal() {
+  const { es, setMarca } = useApp()
   const nav = useNavigate()
   const [sesion, setSesion] = useState(null)
   const [texto, setTexto] = useState('')
@@ -19,6 +306,10 @@ export default function AsistenteMarca() {
   const [error, setError] = useState('')
   const [candidatos, setCandidatos] = useState([])
   const [creando, setCreando] = useState(false)
+  const [modoReal, setModoReal] = useState(null)
+  const [iaOk, setIaOk] = useState(() => {
+    try { return localStorage.getItem('mv_ia_ok') === '1' } catch { return false }
+  })
   const finRef = useRef(null)
 
   const iniciar = async () => {
@@ -33,12 +324,21 @@ export default function AsistenteMarca() {
   }
   useEffect(() => { iniciar() }, [])
 
+  // Modo IA del backend (salud): chip informativo y confirmacion de gasto real.
+  useEffect(() => {
+    get('/api/salud')
+      .then((s) => setModoReal(s.modo_simulado === false))
+      .catch(() => setModoReal(false))
+  }, [])
+
   useEffect(() => {
     if (finRef.current) finRef.current.scrollIntoView({ behavior: 'smooth' })
   }, [sesion?.mensajes])
 
-  const enviar = async (accion = '', textoMensaje = null) => {
-    if (!sesion || enviando) return
+  const enviar = async (accion = '', textoMensaje = null, aprobadoForzado = false) => {
+    if (!sesion || (enviando && !aprobadoForzado)) return
+    // Guarda: si llega un evento de clic por error, no meterlo en el cuerpo JSON.
+    if (typeof accion !== 'string') accion = ''
     const cuerpo = { accion, idioma: 'es' }
     if (textoMensaje !== null) cuerpo.texto = textoMensaje
     if (!accion && !(texto || '').trim()) return
@@ -48,7 +348,18 @@ export default function AsistenteMarca() {
       const s = await post(`/api/asistente-marca/sesiones/${sesion.id}/mensaje`, {
         ...cuerpo,
         texto: accion ? '' : texto,
+        aprobado_gasto: aprobadoForzado || iaOk,
       })
+      // Modo real sin aprobacion: confirmar una vez y reintentar con gasto ok.
+      if (s.requiere_aprobacion) {
+        if (window.confirm(es('asistente_ia_confirmar'))) {
+          setIaOk(true)
+          try { localStorage.setItem('mv_ia_ok', '1') } catch { /* sin storage */ }
+          return enviar(accion, textoMensaje, true)
+        }
+        setSesion(s)
+        return
+      }
       setSesion(s)
       setTexto('')
       if (s.borrador?.candidatos) setCandidatos(s.borrador.candidatos)
@@ -93,7 +404,15 @@ export default function AsistenteMarca() {
     setError('')
     try {
       const r = await post(`/api/asistente-marca/sesiones/${sesion.id}/crear`, {})
-      if (r.ok) nav('/marcas')
+      if (r.ok) {
+        // Activar la marca recien creada: la pantalla pasa sola al asistente
+        // de proyecto (idea -> tipo -> imagenes -> carpeta -> Guia).
+        try {
+          const m = await get(`/api/marcas/${r.marca_id}`)
+          setMarca(m)
+        } catch { /* el selector de marca la puede activar a mano */ }
+        nav('/asistente')
+      }
     } catch (err) {
       setError(err.message || es('error_generico'))
     } finally {
@@ -107,13 +426,18 @@ export default function AsistenteMarca() {
   const completa = sesion?.estado === 'completa'
 
   return (
-    <div className="space-y-6">
+    <>
       <Tarjeta>
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <Titulo>{es('asistente_titulo')}</Titulo>
           {sesion && (
             <Insignia color="secundario">
               {es('asistente_paso').replace('{n}', Math.min(paso, TOTAL)).replace('{max}', TOTAL)}
+            </Insignia>
+          )}
+          {modoReal !== null && (
+            <Insignia color={modoReal ? 'primario' : 'secundario'}>
+              {es(modoReal ? 'asistente_ia_real' : 'asistente_ia_simulada')}
             </Insignia>
           )}
         </div>
@@ -167,7 +491,7 @@ export default function AsistenteMarca() {
                 placeholder={es('chat_escribir')}
                 className="min-h-[44px] flex-1 rounded-xl border border-borde bg-fondo px-3 py-2 text-sm text-texto"
               />
-              <Boton onClick={enviar} disabled={enviando}>{es('chat_enviar')}</Boton>
+              <Boton onClick={() => enviar()} disabled={enviando}>{es('chat_enviar')}</Boton>
             </div>
           )}
           {!completa && (
@@ -238,6 +562,22 @@ export default function AsistenteMarca() {
           </div>
         </Tarjeta>
       </div>
+    </>
+  )
+}
+
+export function AsistenteContenido() {
+  const { marca } = useApp()
+  return marca ? <AsistenteProyecto marca={marca} /> : <AsistenteMarcaOriginal />
+}
+
+export default function AsistenteMarca() {
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <SelectorMarca />
+      </div>
+      <AsistenteContenido />
     </div>
   )
 }
