@@ -24,11 +24,22 @@ from typing import Any, Optional
 
 from ..config import PROJECT_ROOT
 from ..idiomas import t
-from ..models import ListaBloqueo, ListaPermitida, Procedencia, RevisionOriginalidad
+from ..models import (
+    ListaBloqueo,
+    ListaPermitida,
+    Marca,
+    MarcaReferencia,
+    Procedencia,
+    RevisionOriginalidad,
+)
 
 # Marca de agua de ejemplo usada en dataset/originalidad/con_logo/.
 _LOGO_MARCA = (240, 60, 60)  # rojo intenso
 _LOGO_TOLERANCIA = 25
+# Umbral de cercania de color (distancia RGB euclidiana) para el Paso 5 de
+# P16B: dos colores se consideran coincidentes si su distancia es <= este
+# valor. Conservador y calibrable (ver docs_internas/calibracion_originalidad.md).
+_UMBRAL_COLOR = 60.0
 
 
 def _ahora_iso() -> str:
@@ -157,6 +168,100 @@ def _detectar_logo_imagen(ruta: str) -> Optional[dict[str, Any]]:
     return None
 
 
+# ------------------------------------------------------------- Paso 5 (P16B)
+def _hex_a_rgb(hexv: str) -> tuple[int, int, int]:
+    """Convierte '#RRGGBB' (o '#RGB') a tupla RGB."""
+    hexv = hexv.lstrip("#")
+    if len(hexv) == 3:
+        hexv = "".join(c * 2 for c in hexv)
+    return (int(hexv[0:2], 16), int(hexv[2:4], 16), int(hexv[4:6], 16))
+
+
+def _distancia_rgb(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    """Distancia euclidiana en espacio RGB (0..441)."""
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+
+def _colores_de_paleta(paleta: Any) -> list[str]:
+    """Extrae colores hex de la paleta de una marca (dict o lista)."""
+    colores: list[str] = []
+
+    def _agregar(v: Any) -> None:
+        if isinstance(v, str) and v.startswith("#") and len(v) in (4, 7):
+            if v not in colores:
+                colores.append(v)
+
+    if isinstance(paleta, dict):
+        for clave, valor in paleta.items():
+            if clave == "colores" and isinstance(valor, list):
+                for v in valor:
+                    _agregar(v)
+            elif isinstance(valor, str):
+                _agregar(valor)
+            elif isinstance(valor, list):
+                for v in valor:
+                    _agregar(v)
+    elif isinstance(paleta, list):
+        for v in paleta:
+            _agregar(v)
+    return colores[:8]
+
+
+def _colores_dominantes_imagen(ruta: str, n: int = 5) -> list[str]:
+    """Colores dominantes de una imagen (paleta cuantizada a n)."""
+    ruta_p = Path(ruta)
+    if not ruta_p.exists():
+        return []
+    try:
+        from PIL import Image
+
+        img = Image.open(ruta_p).convert("RGB")
+        img = img.resize((64, 64))
+        img_q = img.quantize(colors=n, method=Image.MEDIANCUT)
+        pal = img_q.getpalette()
+        conteos = img_q.getcolors()
+    except Exception:
+        return []
+    if not conteos or not pal:
+        return []
+    colores: list[str] = []
+    for _, idx in sorted(conteos, reverse=True)[:n]:
+        r, g, b = pal[idx * 3 : idx * 3 + 3]
+        hexv = f"#{r:02x}{g:02x}{b:02x}"
+        if hexv not in colores:
+            colores.append(hexv)
+    return colores
+
+
+def _colores_cercanos(col_a: list[str], col_b: list[str], umbral: float) -> bool:
+    """True si algun color de A esta cerca de alguno de B."""
+    for ca in col_a:
+        try:
+            ra = _hex_a_rgb(ca)
+        except Exception:
+            continue
+        for cb in col_b:
+            try:
+                rb = _hex_a_rgb(cb)
+            except Exception:
+                continue
+            if _distancia_rgb(ra, rb) <= umbral:
+                return True
+    return False
+
+
+def _coincidencia_marca_color(db: Any, colores: list[str], umbral: float) -> Optional[MarcaReferencia]:
+    """Primera `marca_referencia` con un color cercano a la lista dada."""
+    if not colores:
+        return None
+    refs = db.query(MarcaReferencia).filter(MarcaReferencia.colores.isnot(None)).all()
+    for ref in refs:
+        ref_colores = [c for c in (ref.colores or []) if isinstance(c, str)]
+        if ref_colores and _colores_cercanos(colores, ref_colores, umbral):
+            return ref
+    return None
+
+
 def revisar_pieza(
     db: Any,
     pieza: Any,
@@ -190,6 +295,22 @@ def revisar_pieza(
         logo = _detectar_logo_imagen(ruta)
         if logo is not None:
             hallazgos.append(logo)
+
+    # 2b) Paso 5 (P16B): colores dominantes de la pieza y paleta de la marca
+    # contra `marca_referencia.colores`. Un color NO bloquea por si solo:
+    # suma una coincidencia al conjunto y deja la revision en `revisar`.
+    colores_a_probar: list[str] = _colores_dominantes_imagen(ruta) if ruta else []
+    marca = db.get(Marca, marca_id) if marca_id else None
+    if marca is not None and getattr(marca, "paleta", None):
+        colores_a_probar += _colores_de_paleta(marca.paleta)
+    ref_color = _coincidencia_marca_color(db, colores_a_probar, _UMBRAL_COLOR)
+    if ref_color is not None:
+        hallazgos.append({
+            "tipo": "conjunto_color",
+            "motivo": "paleta_parecida",
+            "marca": ref_color.nombre,
+            "zona": None,
+        })
 
     # 3) Clasificar.
     if not hallazgos:
