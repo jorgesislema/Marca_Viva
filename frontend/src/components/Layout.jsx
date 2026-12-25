@@ -11,6 +11,7 @@ const RUTAS = [
   { clave: 'nav_marcas', ruta: '/marcas', icono: '🏷️' },
   { clave: 'nav_tendencias', ruta: '/tendencias', icono: '📈' },
   { clave: 'nav_estudio', ruta: '/estudio', icono: '🎬' },
+  { clave: 'nav_proyectos', ruta: '/proyectos', icono: '📁' },
   { clave: 'nav_publicaciones', ruta: '/publicaciones', icono: '✍️' },
   { clave: 'nav_comentarios', ruta: '/comentarios', icono: '💬' },
   { clave: 'nav_chat', ruta: '/chat', icono: '🖼️' },
