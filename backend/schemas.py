@@ -255,6 +255,77 @@ class AprobarToma(BaseModel):
     decision: str = Field(pattern="^(aprobado|rechazado)$")
 
 
+class TomaEditar(BaseModel):
+    """Edicion de una toma de la lista editable (P17 Tarea 2)."""
+    texto: str = ""
+    duracion: float = Field(default=0, ge=0, le=30)
+    accion: str = ""
+    encuadre: str = ""
+
+
+# ------------------------------------------------------------------ P18
+class ProyectoCrear(BaseModel):
+    nombre: str = Field(min_length=1, max_length=120)
+    tipo: str = Field(pattern="^(video|secuencia_animacion|set_publicitario)$")
+    plataformas: list[str] = Field(default_factory=list)
+    cantidad: int = Field(default=6, ge=1, le=20)
+    formato: str = ""
+    idea: str = ""
+    brief_id: int | None = None
+
+
+class ProyectoDuplicar(BaseModel):
+    tipo: str = Field(pattern="^(video|secuencia_animacion|set_publicitario)$")
+
+
+# ------------------------------------------------------------------ P19 guia
+class GuiaIdea(BaseModel):
+    texto: str = ""
+
+
+class GuiaRespuesta(BaseModel):
+    clave: str = ""
+    valor: str = ""
+
+
+class GuiaPlan(BaseModel):
+    resumen: list[str] = Field(default_factory=list)
+    cantidad: int | None = Field(default=None, ge=1, le=20)
+
+
+class GuiaLista(BaseModel):
+    plan: dict[str, Any] = Field(default_factory=dict)
+
+
+class GuiaListaAprobar(BaseModel):
+    version: int
+
+
+class GuiaFilaEditar(BaseModel):
+    que_pasa: str | None = None
+    prompt_imagen: str | None = None
+    segundo_a_segundo: str | None = None
+    empieza_desde: str | None = None
+    sonido_texto: str | None = None
+
+
+class GuiaFilaAgregar(BaseModel):
+    que_pasa: str = ""
+    prompt_imagen: str = ""
+    segundo_a_segundo: str = ""
+    empieza_desde: str = ""
+    sonido_texto: str = ""
+    costo: float = 0.0
+
+
+class GuiaFilaMover(BaseModel):
+    direccion: str = Field(pattern="^(subir|bajar)$")
+
+
+class GuiaParteGenerar(BaseModel):
+    aprobado_gasto: bool = False
+
+
 # ------------------------------------------------------------------ P09
 class PeticionOrquestar(BaseModel):
     tipo: str = Field(default="flujo", pattern="^(flujo|explorar|redactar|producir|animar|paquete|comentarios)$")
