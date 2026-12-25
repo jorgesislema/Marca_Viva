@@ -145,6 +145,63 @@ def _colores_de_perfil(perfil: dict[str, Any]) -> list[str]:
     return colores[:5]
 
 
+def _industria_a_texto(valor: Any) -> str:
+    """Convierte la industria de Context.dev a texto legible.
+
+    Real: lista de dicts `[{industry, subindustry}, ...]` (campo `industries`).
+    Simulado: string plano (campo `industria`). Ambos se aceptan.
+    """
+    if not valor:
+        return ""
+    if isinstance(valor, str):
+        return valor
+    if isinstance(valor, list):
+        partes: list[str] = []
+        for item in valor:
+            if isinstance(item, dict):
+                ind = (item.get("industry") or "").strip()
+                sub = (item.get("subindustry") or "").strip()
+                if ind and sub:
+                    partes.append(f"{ind} ({sub})")
+                elif ind:
+                    partes.append(ind)
+                elif sub:
+                    partes.append(sub)
+            elif isinstance(item, str) and item.strip():
+                partes.append(item.strip())
+        return "; ".join(partes)
+    if isinstance(valor, dict):
+        ind = (valor.get("industry") or "").strip()
+        sub = (valor.get("subindustry") or "").strip()
+        return f"{ind} ({sub})" if ind and sub else ind or sub or ""
+    return str(valor)
+
+
+def _primera_industria(valor: Any) -> str:
+    """La primera industria (para `categoria`). Acepta lista de dicts o string."""
+    if isinstance(valor, list) and valor:
+        primera = valor[0]
+        if isinstance(primera, dict):
+            return (primera.get("industry") or "").strip()
+        if isinstance(primera, str):
+            return primera.strip()
+        return ""
+    if isinstance(valor, str):
+        return valor.strip()
+    return ""
+
+
+def _pais_a_texto(valor: Any) -> str:
+    """Pais desde `address.country_code` (real) o `pais` (simulado)."""
+    if not valor:
+        return ""
+    if isinstance(valor, dict):
+        return str(
+            valor.get("country_code") or valor.get("country") or valor.get("name") or ""
+        ).strip()
+    return str(valor).strip()
+
+
 # ------------------------------------------------------------- cliente (HTTP)
 def _buscar_marca_http(dominio: str) -> dict[str, Any]:
     """Consulta real POST /v1/brand. Lanza ErrorContextDev en errores de gasto."""
@@ -168,6 +225,10 @@ def _buscar_marca_http(dominio: str) -> dict[str, Any]:
 
         if resp.status_code == 402:
             raise ErrorContextDev(t("context_dev_agotado", "es"), "context_dev_agotado")
+        if resp.status_code in (401, 403):
+            # La clave no tiene permiso `data:execute` (o no es valida).
+            # Context.dev NO cobra por errores de autenticacion/permiso.
+            raise ErrorContextDev(t("context_dev_permiso", "es"), "context_dev_permiso")
         if resp.status_code in (400, 404):
             return {"ok": False, "motivo": "not_found", "creditos": 0.0, "perfil": {}}
         if resp.status_code == 429 or resp.status_code >= 500:
@@ -178,10 +239,14 @@ def _buscar_marca_http(dominio: str) -> dict[str, Any]:
         datos = resp.json()
         perfil = datos.get("brand") or {}
         # Context.dev reporta creditos por request (X-Credits-Used) y saldo.
+        # Si el header no viene, se usa el costo documentado como respaldo
+        # (para no subestimar el tope duro).
         try:
             usados_header = float(resp.headers.get("X-Credits-Used", 0) or 0)
         except (TypeError, ValueError):
             usados_header = 0.0
+        if usados_header <= 0:
+            usados_header = float(cfg.context_dev_brand_costo)
         meta = datos.get("key_metadata") or {}
         saldo = meta.get("credits_remaining")
         try:
@@ -378,26 +443,39 @@ def enriquecer(
                 "detenido": True,
             }
 
+        # El credito ya se gasto en Context.dev (la consulta ocurrio). Se
+        # confirma ANTES de guardar la referencia: si la referencia falla,
+        # el gasto no se pierde del libro (es gasto real).
+        db.commit()
+
         procesadas += 1
         creditos += resultado.get("creditos", 0.0)
         if resultado.get("ok") and resultado.get("perfil"):
-            perfil = resultado["perfil"]
-            ref = MarcaReferencia(
-                nombre=(perfil.get("nombre") or item.termino),
-                alias=item.alias or [],
-                dominio=(perfil.get("dominio") or item.dominio),
-                categoria=(perfil.get("industria") or item.categoria or ""),
-                industria=(perfil.get("industria") or ""),
-                pais=(perfil.get("pais") or item.pais or ""),
-                colores=_colores_de_perfil(perfil),
-                huella_logo="",  # NO se descarga logo real (P00/P16).
-                nivel_riesgo=item.nivel_riesgo,
-                fuente="Context.dev",
-                fecha_fuente=item.nota,
-                fecha_consulta=_ahora(),
-            )
-            db.add(ref)
-            con_datos += 1
+            try:
+                perfil = resultado["perfil"]
+                industria = perfil.get("industries") or perfil.get("industria") or ""
+                industria_texto = _industria_a_texto(industria)
+                categoria_val = _primera_industria(industria) or industria_texto
+                ref = MarcaReferencia(
+                    nombre=(perfil.get("name") or perfil.get("nombre") or item.termino),
+                    alias=item.alias or [],
+                    dominio=(perfil.get("domain") or perfil.get("dominio") or item.dominio),
+                    categoria=categoria_val[:120] or item.nivel_riesgo,
+                    industria=industria_texto[:120],
+                    pais=_pais_a_texto(perfil.get("address") or perfil.get("pais") or "") or "",
+                    colores=_colores_de_perfil(perfil),
+                    huella_logo="",  # NO se descarga logo real (P00/P16).
+                    nivel_riesgo=item.nivel_riesgo,
+                    fuente="Context.dev",
+                    fecha_fuente=(item.nota or "")[:30],
+                    fecha_consulta=_ahora(),
+                )
+                db.add(ref)
+                con_datos += 1
+            except Exception:
+                # No perder el credito ya confirmado: la marca queda sin
+                # referencia y la corrida continua.
+                sin_resultado += 1
         else:
             sin_resultado += 1
         ya.add(item.dominio.lower())
