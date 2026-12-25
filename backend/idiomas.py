@@ -111,6 +111,7 @@ MENSAJES: dict[str, dict[str, str]] = {
         "context_dev_limite": "Llegaste al tope de creditos de Context.dev. Pide un nuevo approved para seguir.",
         "context_dev_tope_duro": "Llegaste al tope duro de Context.dev. No se puede seguir.",
         "context_dev_agotado": "Context.dev respondio USAGE_EXCEEDED: sin saldo. Se detiene todo.",
+        "context_dev_permiso": "La clave de Context.dev no tiene el permiso data:execute. Revisala en el dashboard.",
         "context_dev_error": "Context.dev no pudo completar la consulta.",
         "context_dev_sin_dominio": "Falta el dominio de la marca.",
         # P15 asistente de marca: chat que llena la marca en 8 pasos.
@@ -234,6 +235,7 @@ MENSAJES: dict[str, dict[str, str]] = {
         "context_dev_limite": "You reached the Context.dev credit cap. Ask for a new approved to continue.",
         "context_dev_tope_duro": "You reached the Context.dev hard cap. No more.",
         "context_dev_agotado": "Context.dev returned USAGE_EXCEEDED: no balance. Stopping.",
+        "context_dev_permiso": "The Context.dev key lacks the data:execute permission. Fix it in the dashboard.",
         "context_dev_error": "Context.dev could not complete the query.",
         "context_dev_sin_dominio": "Missing the brand domain.",
         # P15 brand assistant: chat that fills the brand in 8 steps.
