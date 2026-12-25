@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from ..config import PROJECT_ROOT
+from ..config import PROJECT_ROOT, get_config
 from ..idiomas import t
 from ..models import SesionAsistenteMarca
 
@@ -102,7 +102,7 @@ def _resumen_respuesta(paso: int, texto: str) -> str:
     return texto[:120] if texto else "tu eleccion"
 
 
-def _actualizar_borrador(sesion: SesionAsistenteMarca, paso: int, texto: str, sugerido: bool) -> str:
+def _actualizar_borrador(sesion: SesionAsistenteMarca, paso: int, texto: str, sugerido: bool, paleta_propuesta: dict[str, Any] | None = None) -> str:
     """Guarda la respuesta en el borrador. Devuelve el resumen entendido."""
     borrador = dict(sesion.borrador or {})
     respuestas = dict(sesion.respuestas or {})
@@ -124,7 +124,7 @@ def _actualizar_borrador(sesion: SesionAsistenteMarca, paso: int, texto: str, su
             borrador["tono_texto"] = texto[:120]
         elif clave == "paleta":
             # Si el usuario aprueba, se usa la paleta propuesta; si no, otra.
-            propuesta = info.get("paleta") or {}
+            propuesta = paleta_propuesta if isinstance(paleta_propuesta, dict) and paleta_propuesta.get("primario") else (info.get("paleta") or {})
             borrador["paleta"] = propuesta if texto.lower().strip() in ("si", "ok", "aprobar") else {
                 "primario": "#8B5E3C", "secundario": "#4A7C59", "acento": "#E8C547",
             }
@@ -173,6 +173,148 @@ def _sugerencia_del_paso(paso: int) -> str:
     return str(_paso_info(paso).get("sugerencia", ""))
 
 
+# ------------------------------------------------------------------ IA (P20 T3)
+# Con MODO_SIMULADO=true las propuestas salen de PLANTILLAS POR RUBRO segun lo
+# que el usuario conto (nunca del negocio fijo de ejemplo). Con modo real se
+# llama al adaptador de texto configurado (LLM_*) solo si la persona aprobo el
+# gasto; si el proveedor aun es stub o falla, se cae a las mismas plantillas
+# (el programa nunca se rompe). Devuelve (texto, paleta|None, ia_modo).
+_RUBROS: dict[str, dict[str, Any]] = {
+    "comida": {
+        "palabras": ["empanada", "comida", "restaurante", "cafeteria", "cafe", "panaderia", "pizza", "cocina"],
+        "publico": "Vecinos y clientes que buscan comida rica y cerca de casa o del trabajo",
+        "tono": "Cercano y directo, con humor sutil",
+        "paleta": {"primario": "#D9552C", "secundario": "#3E7C4F", "acento": "#F2B705"},
+        "temas": "politica, precios inventados, promesas de salud",
+        "personaje": "Un cocinero amable con sombrero alto y su cuchara de madera estrella",
+        "voz": "voz_a",
+        "plataformas": "instagram, tiktok",
+    },
+    "ropa": {
+        "palabras": ["ropa", "moda", "zapato", "prenda", "vestido", "tela", "tienda de ropa"],
+        "publico": "Personas que compran ropa en linea y siguen tendencias",
+        "tono": "Divertido y joven, con energia",
+        "paleta": {"primario": "#7C5CFF", "secundario": "#FF6B9D", "acento": "#FFC53D"},
+        "temas": "politica, tallas inventadas, descuentos falsos",
+        "personaje": "Una prenda estrella con ojos amigables y gorra a la moda",
+        "voz": "voz_b",
+        "plataformas": "instagram, tiktok",
+    },
+    "belleza": {
+        "palabras": ["belleza", "salon", "peluqueria", "maquillaje", "unas", "barberia"],
+        "publico": "Clientes que buscan verse bien y probar productos nuevos",
+        "tono": "Elegante y sobrio, sin tecnicismos",
+        "paleta": {"primario": "#E85D9E", "secundario": "#C9A227", "acento": "#F6E7C1"},
+        "temas": "politica, promesas de salud, resultados garantizados",
+        "personaje": "Una artista de la belleza con su brocha y espejo estrella",
+        "voz": "voz_c",
+        "plataformas": "instagram, tiktok",
+    },
+    "tienda": {
+        "palabras": ["tienda", "ventas", "productos", "almacen", "local", "comercio"],
+        "publico": "Clientes del barrio y compradores en linea de productos variados",
+        "tono": "Cercano y directo, con humor sutil",
+        "paleta": {"primario": "#2563EB", "secundario": "#14B8A6", "acento": "#F97316"},
+        "temas": "politica, precios inventados",
+        "personaje": "Una caja feliz de compras con brazos amables y su producto estrella",
+        "voz": "voz_a",
+        "plataformas": "instagram, facebook",
+    },
+    "servicios": {
+        "palabras": ["servicio", "reparacion", "clases", "asesoria", "mantenimiento", "tecnico"],
+        "publico": "Personas y negocios que necesitan resolver un problema rapido",
+        "tono": "Elegante y sobrio, sin tecnicismos",
+        "paleta": {"primario": "#0EA5E9", "secundario": "#64748B", "acento": "#22C55E"},
+        "temas": "politica, garantias inventadas",
+        "personaje": "Un ayudante amable con su herramienta estrella en la mano",
+        "voz": "voz_b",
+        "plataformas": "facebook, instagram",
+    },
+    "otro": {
+        "palabras": [],
+        "publico": "Tus clientes ideales: empieza por quienes ya te conocen y confian en ti",
+        "tono": "Cercano y directo, con humor sutil",
+        "paleta": {"primario": "#8B5E3C", "secundario": "#4A7C59", "acento": "#E8C547"},
+        "temas": "politica, religion, promesas sin sustento",
+        "personaje": "Un personaje amable que representa tu producto o servicio estrella (describelo con tus palabras)",
+        "voz": "voz_a",
+        "plataformas": "instagram",
+    },
+}
+
+
+def _rubro_desde(borrador: dict[str, Any]) -> str:
+    texto = " ".join(
+        str(borrador.get(k) or "") for k in ("negocio", "rubro", "descripcion", "nombre")
+    ).lower()
+    for rubro, datos in _RUBROS.items():
+        if rubro != "otro" and any(p in texto for p in datos["palabras"]):
+            return rubro
+    return "otro"
+
+
+def _propuesta_plantilla(paso: int, borrador: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """Propuesta por rubro para el paso (simulado). Nunca un negocio fijo."""
+    t = _RUBROS[_rubro_desde(borrador)]
+    if paso == 1:
+        return "Un negocio por definir: en el siguiente paso me cuentas que vendes y a quien", None
+    if paso == 2:
+        return t["publico"], None
+    if paso == 3:
+        return t["tono"], None
+    if paso == 4:
+        return "si", dict(t["paleta"])
+    if paso == 5:
+        return t["temas"], None
+    if paso == 6:
+        return t["personaje"], None
+    if paso == 7:
+        return t["voz"], None
+    if paso == 8:
+        return t["plataformas"], None
+    return "Una propuesta para tu negocio: revisala en el borrador y cambiala si quieres.", None
+
+
+def _propuesta_ia(
+    paso: int, sesion: SesionAsistenteMarca, idioma: str
+) -> tuple[str, dict[str, Any] | None, str]:
+    """IA del asistente: real si hay proveedor (con gasto aprobado aguas
+    arriba), plantillas por rubro en simulado o si el real falla/stub."""
+    borrador = dict(sesion.borrador or {})
+    if not get_config().modo_simulado:
+        try:
+            from ..adaptadores.cadena import get_cadena
+
+            campos = ", ".join(_paso_info(paso).get("claves", []))
+            prompt = (
+                f"Eres el asistente de una marca. Paso {paso} ({campos}). "
+                f"Negocio contado: {borrador.get('rubro') or borrador.get('descripcion') or borrador.get('negocio') or ''}. "
+                f"Borrador actual: {json.dumps(borrador, ensure_ascii=False)[:800]}. "
+                "Responde SOLO con una propuesta breve y humana para este paso."
+            )
+            if paso == 4:
+                prompt += ' Si es de colores responde SOLO un JSON {"primario":"#...","secundario":"#...","acento":"#..."}.'
+            r = get_cadena("texto").ejecutar(instrucciones=prompt, idioma=idioma)
+            if r.ok and (r.datos.get("texto") or "").strip():
+                salida = r.datos["texto"].strip()
+                if paso == 4:
+                    limpio = salida.strip().strip("`").replace("json", "", 1).strip()
+                    try:
+                        paleta = json.loads(limpio)
+                        if isinstance(paleta, dict) and paleta.get("primario"):
+                            return "si", paleta, "real"
+                    except Exception:
+                        pass
+                else:
+                    return salida[:400], None, "real"
+        except Exception:
+            pass
+        texto, paleta = _propuesta_plantilla(paso, borrador)
+        return texto, paleta, "plantillas"
+    texto, paleta = _propuesta_plantilla(paso, borrador)
+    return texto, paleta, "simulado"
+
+
 def procesar_mensaje(
     db: Any,
     sesion_id: int,
@@ -180,6 +322,7 @@ def procesar_mensaje(
     texto: str = "",
     accion: str = "",
     idioma: str = "es",
+    aprobado_gasto: bool = False,
 ) -> dict[str, Any]:
     """Procesa lo que dijo la persona y devuelve la respuesta del asistente."""
     sesion = db.get(SesionAsistenteMarca, sesion_id)
@@ -187,6 +330,16 @@ def procesar_mensaje(
         raise ValueError("Sesion no encontrada.")
     if sesion.estado == "completa":
         raise ValueError("La sesion ya esta completa.")
+
+    modo_ia = "simulado" if get_config().modo_simulado else "real"
+    quiere_ia = accion == "no_se" or not (texto or "").strip()
+    # P20 T3: en modo real la IA solo corre con gasto aprobado por la persona.
+    if modo_ia == "real" and quiere_ia and not aprobado_gasto:
+        salida = _salida(sesion)
+        salida["requiere_aprobacion"] = True
+        salida["clave"] = _GASTO_SIN_APROBAR
+        salida["ia_modo"] = "real"
+        return salida
 
     paso = sesion.paso
     mensajes = list(sesion.mensajes or [])
@@ -197,10 +350,10 @@ def procesar_mensaje(
         if texto.strip():
             mensajes.append({"rol": "usuario", "texto": texto.strip(), "sugerido": False})
 
-    # 1) "No se": proponer la sugerencia del paso (marcada "sugerido").
+    # 1) "No se": propuesta del cerebro IA (real o plantillas por rubro).
     if accion == "no_se" or not texto.strip():
-        propuesta = _sugerencia_del_paso(paso) or "Sugerencia de ejemplo"
-        resumen = _actualizar_borrador(sesion, paso, propuesta, True)
+        propuesta, paleta_prop, modo_ia = _propuesta_ia(paso, sesion, idioma)
+        resumen = _actualizar_borrador(sesion, paso, propuesta, True, paleta_propuesta=paleta_prop)
         sugerido = True
         mensajes.append({"rol": "usuario", "texto": propuesta, "sugerido": True})
     else:
@@ -223,7 +376,9 @@ def procesar_mensaje(
     sesion.actualizada_en = _ahora()
     db.commit()
     db.refresh(sesion)
-    return _salida(sesion)
+    salida = _salida(sesion)
+    salida["ia_modo"] = modo_ia
+    return salida
 
 
 # --------------------------------------------------------------- personaje
