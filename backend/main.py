@@ -1280,9 +1280,22 @@ def leer_procedencia_ruta(pieza_id: int, marca_id: int = 0, db: Session = Depend
 @app.get("/api/context-dev/creditos")
 def context_dev_creditos(db: Session = Depends(get_db)):
     """Creditos de Context.dev usados y restantes (el programa los cuenta)."""
+    from datetime import datetime, timedelta, timezone
+
+    from .models import MarcaReferencia
     from .servicios.context_dev import creditos_consumidos, creditos_restantes
 
     cfg = get_config().settings
+    # Recordatorio semestral (Paso 6 P16B): solo aviso, no corre solo.
+    ultima = db.query(MarcaReferencia).order_by(MarcaReferencia.fecha_consulta.desc()).first()
+    ultima_iso = ultima.fecha_consulta.isoformat() if ultima and ultima.fecha_consulta else None
+    requiere = True
+    if ultima and ultima.fecha_consulta:
+        fc = ultima.fecha_consulta
+        if fc.tzinfo is None:
+            fc = fc.replace(tzinfo=timezone.utc)  # SQLite no guarda la zona.
+        dias = (datetime.now(timezone.utc) - fc).days
+        requiere = dias > 180
     return {
         "usados": round(creditos_consumidos(db), 2),
         "restantes": round(creditos_restantes(db), 2),
@@ -1292,6 +1305,8 @@ def context_dev_creditos(db: Session = Depends(get_db)):
         "search_costo": cfg.context_dev_search_costo,
         "modo_simulado": get_config().modo_simulado,
         "clave_presente": bool(cfg.context_dev_api_key),
+        "ultima_revision": ultima_iso,
+        "requiere_revision": requiere,
     }
 
 
