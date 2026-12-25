@@ -100,11 +100,26 @@ def _migrar_columnas() -> None:
         return
     columnas_marca = {c["name"] for c in inspector.get_columns("marca")}
     columnas_aprobacion = {c["name"] for c in inspector.get_columns("aprobacion")}
+    columnas_proyecto = (
+        {c["name"] for c in inspector.get_columns("proyecto")} if inspector.has_table("proyecto") else set()
+    )
+    columnas_toma = (
+        {c["name"] for c in inspector.get_columns("toma")} if inspector.has_table("toma") else set()
+    )
+    columnas_lista_fila = (
+        {c["name"] for c in inspector.get_columns("lista_fila")} if inspector.has_table("lista_fila") else set()
+    )
     with engine.begin() as conn:
         if "consentimiento_fecha" not in columnas_marca:
             conn.execute(text("ALTER TABLE marca ADD COLUMN consentimiento_fecha DATETIME"))
         if "ia_participo" not in columnas_aprobacion:
             conn.execute(text("ALTER TABLE aprobacion ADD COLUMN ia_participo VARCHAR(60) DEFAULT ''"))
+        if columnas_proyecto and "formato" not in columnas_proyecto:
+            conn.execute(text("ALTER TABLE proyecto ADD COLUMN formato VARCHAR(10) DEFAULT ''"))
+        if columnas_toma and "continuidad_detalle" not in columnas_toma:
+            conn.execute(text("ALTER TABLE toma ADD COLUMN continuidad_detalle JSON"))
+        if columnas_lista_fila and "continuidad_detalle" not in columnas_lista_fila:
+            conn.execute(text("ALTER TABLE lista_fila ADD COLUMN continuidad_detalle JSON"))
 
 
 def reset_db() -> None:
