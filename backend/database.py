@@ -87,39 +87,56 @@ def init_db() -> None:
 
 
 def _migrar_columnas() -> None:
-    """Agrega columnas nuevas a tablas ya creadas (P12).
+    """Agrega las columnas del modelo que falten en tablas ya creadas (P12+).
 
-    `create_all` no anade columnas a tablas existentes, asi que esto cubre las
-    que se sumaron despues de la primera creacion sin rehacer la base.
+    `create_all` no anade columnas a tablas existentes: sin esto, una base
+    creada antes (p. ej. sin `pieza.proyecto_id` de P18) responde 500
+    "no such column". Recorre el modelo y agrega cada columna ausente con un
+    default compatible, sin rehacer la base ni perder datos.
     """
     from sqlalchemy import inspect, text
+    from sqlalchemy.types import Boolean, DateTime, Float, Integer, String
 
     engine = get_engine()
     inspector = inspect(engine)
-    if not inspector.has_table("marca") or not inspector.has_table("aprobacion"):
+    if not inspector.has_table("marca"):
         return
-    columnas_marca = {c["name"] for c in inspector.get_columns("marca")}
-    columnas_aprobacion = {c["name"] for c in inspector.get_columns("aprobacion")}
-    columnas_proyecto = (
-        {c["name"] for c in inspector.get_columns("proyecto")} if inspector.has_table("proyecto") else set()
-    )
-    columnas_toma = (
-        {c["name"] for c in inspector.get_columns("toma")} if inspector.has_table("toma") else set()
-    )
-    columnas_lista_fila = (
-        {c["name"] for c in inspector.get_columns("lista_fila")} if inspector.has_table("lista_fila") else set()
-    )
     with engine.begin() as conn:
-        if "consentimiento_fecha" not in columnas_marca:
-            conn.execute(text("ALTER TABLE marca ADD COLUMN consentimiento_fecha DATETIME"))
-        if "ia_participo" not in columnas_aprobacion:
-            conn.execute(text("ALTER TABLE aprobacion ADD COLUMN ia_participo VARCHAR(60) DEFAULT ''"))
-        if columnas_proyecto and "formato" not in columnas_proyecto:
-            conn.execute(text("ALTER TABLE proyecto ADD COLUMN formato VARCHAR(10) DEFAULT ''"))
-        if columnas_toma and "continuidad_detalle" not in columnas_toma:
-            conn.execute(text("ALTER TABLE toma ADD COLUMN continuidad_detalle JSON"))
-        if columnas_lista_fila and "continuidad_detalle" not in columnas_lista_fila:
-            conn.execute(text("ALTER TABLE lista_fila ADD COLUMN continuidad_detalle JSON"))
+        for tabla in Base.metadata.sorted_tables:
+            if not inspector.has_table(tabla.name):
+                continue
+            existentes = {c["name"] for c in inspector.get_columns(tabla.name)}
+            for col in tabla.columns:
+                if col.name in existentes:
+                    continue
+                tipo = col.type.compile(engine.dialect)
+                valor = col.default.arg if col.default is not None else None
+                literal: str | None = None
+                if isinstance(valor, bool):
+                    literal = "1" if valor else "0"
+                elif isinstance(valor, (int, float)):
+                    literal = str(valor)
+                elif isinstance(valor, str):
+                    literal = "'" + valor.replace("'", "''") + "'"
+                if literal is None:
+                    if isinstance(col.type, DateTime):
+                        literal = "CURRENT_TIMESTAMP"
+                    elif isinstance(col.type, String):
+                        literal = "''"
+                    elif isinstance(col.type, (Integer, Float, Boolean)):
+                        literal = "0"
+                    elif "JSON" in tipo.upper():
+                        literal = "'{}'"
+                sentencia = f'ALTER TABLE "{tabla.name}" ADD COLUMN "{col.name}" {tipo}'
+                if not col.nullable:
+                    sentencia += " NOT NULL"
+                if literal is not None:
+                    sentencia += f" DEFAULT {literal}"
+                try:
+                    conn.execute(text(sentencia))
+                except Exception:
+                    # Una columna exotica no debe impedir que la app arranque.
+                    continue
 
 
 def reset_db() -> None:
