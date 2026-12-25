@@ -1,10 +1,12 @@
 // Layout responsive (P10): menu lateral en PC, inferior en celular.
 // Interruptores visibles de tema e idioma. Sin textos fijos.
 
-import { NavLink, Outlet } from 'react-router-dom'
+import { Component, useEffect, useRef, useState } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useApp } from '../store.jsx'
 import { SelectorMarca } from './SelectorMarca.jsx'
-import { CintaSimulado } from './ui.jsx'
+import { CintaSimulado, TarjetaSinMarca } from './ui.jsx'
+import { AsistenteContenido } from '../screens/AsistenteMarca.jsx'
 
 const RUTAS = [
   { clave: 'nav_inicio', ruta: '/', icono: '🏠' },
@@ -73,8 +75,103 @@ function Enlaces({ enMovil = false }) {
   )
 }
 
+// Limite de error: si una pantalla o el panel del asistente falla al pintar,
+// muestra una tarjeta con Reintentar en vez de dejar la app en negro.
+class LimiteError extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { error: false, intento: 0 }
+  }
+  static getDerivedStateFromError() { return { error: true } }
+  componentDidCatch(error) { console.error(error) }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="bg-error/10 border border-error/30 text-error rounded-xl px-4 py-3 text-sm space-y-2">
+          <p>{this.props.mensaje}</p>
+          <button
+            onClick={() => this.setState((s) => ({ error: false, intento: s.intento + 1 }))}
+            className="min-h-[44px] px-4 rounded-xl bg-primario text-white font-medium"
+          >
+            {this.props.reintentar}
+          </button>
+        </div>
+      )
+    }
+    return <div key={this.state.intento}>{this.props.children}</div>
+  }
+}
+
+function AsistenteFlotante() {
+  const { es } = useApp()
+  const [abierto, setAbierto] = useState(false)
+  const [montado, setMontado] = useState(false)
+  const panelRef = useRef(null)
+
+  // Se minimiza al hacer clic fuera del panel o con Escape (no se ocupa).
+  useEffect(() => {
+    if (!abierto) return
+    const alBajar = (ev) => {
+      if (panelRef.current && !panelRef.current.contains(ev.target)) setAbierto(false)
+    }
+    const alTecla = (ev) => {
+      if (ev.key === 'Escape') setAbierto(false)
+    }
+    document.addEventListener('mousedown', alBajar)
+    document.addEventListener('keydown', alTecla)
+    return () => {
+      document.removeEventListener('mousedown', alBajar)
+      document.removeEventListener('keydown', alTecla)
+    }
+  }, [abierto])
+
+  const abrir = () => { setMontado(true); setAbierto(true) }
+
+  return (
+    <>
+      {montado && (
+        <div
+          ref={panelRef}
+          className={`fixed z-50 left-3 right-3 bottom-24 md:left-auto md:right-6 md:bottom-6 sm:w-[400px] max-h-[82vh] overflow-y-auto rounded-2xl border border-borde bg-fondo shadow-2xl ${abierto ? '' : 'hidden'}`}
+        >
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-menu border-b border-borde px-4 py-1 rounded-t-2xl">
+            <span className="font-medium text-texto text-sm">{es('asistente_titulo')}</span>
+            <button
+              aria-label={es('asistente_flotante_minimizar')}
+              onClick={() => setAbierto(false)}
+              className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-tarjeta text-texto text-xl leading-none"
+            >
+              –
+            </button>
+          </div>
+          <div className="p-3">
+            <LimiteError mensaje={es('error_generico')} reintentar={es('guia_probar_otra')}>
+              <AsistenteContenido />
+            </LimiteError>
+          </div>
+        </div>
+      )}
+      {!abierto && (
+        <button
+          onClick={abrir}
+          aria-label={es('asistente_flotante_abrir')}
+          aria-expanded={abierto}
+          className="fixed z-50 right-4 bottom-24 md:right-6 md:bottom-6 w-14 h-14 rounded-full bg-primario text-white text-2xl shadow-lg flex items-center justify-center hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
+          <span aria-hidden="true">💬</span>
+        </button>
+      )}
+    </>
+  )
+}
+
 export function Layout() {
-  const { t, es } = useApp()
+  const { t, es, marca } = useApp()
+  const ubicacion = useLocation()
+  // P20 T1: sin marca, toda pantalla (salvo Ajustes y el propio Asistente,
+  // donde se crea la marca) muestra la tarjeta "Primero crea tu marca".
+  const sinMarcaBloqueada =
+    !marca && ubicacion.pathname !== '/ajustes' && ubicacion.pathname !== '/asistente'
   return (
     <div className="min-h-screen bg-fondo text-texto">
       {/* Menu lateral (PC) y superior */}
@@ -104,7 +201,9 @@ export function Layout() {
         </header>
 
         <main className="p-4 md:p-6 pb-24 md:pb-6 max-w-6xl mx-auto">
-          <Outlet />
+          <LimiteError mensaje={es('error_generico')} reintentar={es('guia_probar_otra')}>
+            {sinMarcaBloqueada ? <TarjetaSinMarca /> : <Outlet />}
+          </LimiteError>
         </main>
 
         {/* Menu inferior (celular) */}
@@ -127,6 +226,9 @@ export function Layout() {
           ))}
         </nav>
       </div>
+
+      {/* Asistente flotante: ayuda en cualquier pantalla; se minimiza solo. */}
+      <AsistenteFlotante />
     </div>
   )
 }
