@@ -1,6 +1,7 @@
 // Biblioteca (P10): todo lo aprobado, filtros, reutilizar.
 
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { get, post } from '../api.js'
 import { useApp } from '../store.jsx'
 import { Tarjeta, Titulo, Boton, Insignia, AvisoError, EstadoVacio, Esqueleto } from '../components/ui.jsx'
@@ -8,6 +9,7 @@ import { SelectorMarca } from '../components/SelectorMarca.jsx'
 
 export default function Biblioteca() {
   const { es, marca } = useApp()
+  const nav = useNavigate()
   const [piezas, setPiezas] = useState([])
   const [filtro, setFiltro] = useState('aprobado')
   const [cargando, setCargando] = useState(true)
@@ -59,7 +61,14 @@ export default function Biblioteca() {
         <AvisoError mensaje={error} />
 
         {cargando && <div className="mt-4"><Esqueleto lineas={4} /></div>}
-        {!cargando && piezas.length === 0 && <div className="mt-4"><EstadoVacio mensaje={es('empty_sin_datos')} /></div>}
+        {!cargando && piezas.length === 0 && (
+          <div className="mt-4">
+            <EstadoVacio
+              mensaje={es('biblioteca_vacio_accion')}
+              accion={<Boton onClick={() => nav('/proyectos')}>{es('proyectos_nuevo')}</Boton>}
+            />
+          </div>
+        )}
 
         {!cargando && piezas.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4">
