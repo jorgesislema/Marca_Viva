@@ -57,7 +57,10 @@ from .schemas import (
     ReutilizarPlataformas,
     RevisionDecision,
     SaludSalida,
+    SemillaEnriquecer,
+    SemillaImportar,
     SesionCrear,
+    NombreVerificar,
     TrabajoCrear,
     TrabajoSalida,
     VistaAprobar,
@@ -1142,7 +1145,15 @@ def listar_lista_bloqueo(db: Session = Depends(get_db)):
 
     filas = db.query(ListaBloqueo).order_by(ListaBloqueo.id).all()
     return [
-        {"id": f.id, "tipo": f.tipo, "termino": f.termino, "nota": f.nota}
+        {
+            "id": f.id,
+            "tipo": f.tipo,
+            "termino": f.termino,
+            "nota": f.nota,
+            "nivel_riesgo": f.nivel_riesgo,
+            "alias": f.alias or [],
+            "dominio": f.dominio,
+        }
         for f in filas
     ]
 
@@ -1263,6 +1274,95 @@ def leer_procedencia_ruta(pieza_id: int, marca_id: int = 0, db: Session = Depend
     if proc is None:
         raise HTTPException(status_code=404, detail="Sin procedencia para esta pieza.")
     return proc
+
+
+# ------------------------------------------------------------------ P16B (Context.dev)
+@app.get("/api/context-dev/creditos")
+def context_dev_creditos(db: Session = Depends(get_db)):
+    """Creditos de Context.dev usados y restantes (el programa los cuenta)."""
+    from .servicios.context_dev import creditos_consumidos, creditos_restantes
+
+    cfg = get_config().settings
+    return {
+        "usados": round(creditos_consumidos(db), 2),
+        "restantes": round(creditos_restantes(db), 2),
+        "max": cfg.context_dev_creditos_max,
+        "tope_duro": cfg.context_dev_creditos_tope_duro,
+        "brand_costo": cfg.context_dev_brand_costo,
+        "search_costo": cfg.context_dev_search_costo,
+        "modo_simulado": get_config().modo_simulado,
+        "clave_presente": bool(cfg.context_dev_api_key),
+    }
+
+
+@app.post("/api/lista-bloqueo/semilla/importar")
+def importar_semilla(datos: SemillaImportar, db: Session = Depends(get_db)):
+    """Importa un CSV de marcas semilla a la lista_bloqueo (P16B)."""
+    from .servicios.context_dev import importar_semilla as importar
+
+    if len(datos.contenido.encode("utf-8")) > get_config().settings.csv_max_bytes:
+        raise HTTPException(status_code=422, detail="CSV demasiado grande.")
+    try:
+        resumen = importar(db, datos.contenido)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not resumen["total"]:
+        raise HTTPException(status_code=422, detail="CSV vacio o sin filas con fuente.")
+    return resumen
+
+
+@app.post("/api/lista-bloqueo/semilla/enriquecer")
+def enriquecer_semilla(datos: SemillaEnriquecer, db: Session = Depends(get_db)):
+    """Enriquece la semilla consultando Context.dev (exige approved para gastar)."""
+    from .servicios.context_dev import enriquecer
+
+    try:
+        return enriquecer(db, limite=datos.limite, aprobado_gasto=datos.aprobado_gasto)
+    except Exception as exc:
+        from .servicios.context_dev import ErrorContextDev
+
+        if isinstance(exc, ErrorContextDev):
+            raise HTTPException(status_code=409, detail=exc.mensaje) from exc
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/api/marcas-referencia")
+def listar_marcas_referencia(categoria: str = "", db: Session = Depends(get_db)):
+    """Lista las marcas de referencia enriquecidas (P16B)."""
+    from .models import MarcaReferencia
+
+    consulta = db.query(MarcaReferencia)
+    if categoria:
+        consulta = consulta.filter(MarcaReferencia.categoria.ilike(f"%{categoria}%"))
+    marcas = consulta.order_by(MarcaReferencia.nombre).all()
+    return [
+        {
+            "id": m.id,
+            "nombre": m.nombre,
+            "alias": m.alias or [],
+            "dominio": m.dominio,
+            "categoria": m.categoria,
+            "industria": m.industria,
+            "pais": m.pais,
+            "colores": m.colores or [],
+            "huella_logo": m.huella_logo,
+            "nivel_riesgo": m.nivel_riesgo,
+            "fuente": m.fuente,
+            "fecha_consulta": m.fecha_consulta.isoformat() if m.fecha_consulta else None,
+        }
+        for m in marcas
+    ]
+
+
+@app.post("/api/marcas/nombre/verificar")
+def verificar_nombre(datos: NombreVerificar, db: Session = Depends(get_db)):
+    """Verifica un nombre de marca contra la lista y Context.dev (P16B paso 4)."""
+    from .servicios.context_dev import verificar_nombre as verificar
+
+    try:
+        return verificar(db, datos.nombre, aprobado_gasto=datos.aprobado_gasto)
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 # ------------------------------------------------------------------ P15 asistente
