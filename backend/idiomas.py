@@ -105,6 +105,14 @@ MENSAJES: dict[str, dict[str, str]] = {
         "originalidad_politica": "Politica de IA",
         "originalidad_revision_legal": "Revision automatica. No reemplaza una revision legal.",
         "originalidad_falta_marca": "Elige una marca para gestionar sus permitidas.",
+        # P16B: Context.dev (lista semilla de marcas a evitar).
+        "context_dev_sin_clave": "Falta la clave de Context.dev (CONTEXT_DEV_API_KEY).",
+        "context_dev_necesita_approved": "Esto gasta creditos de Context.dev. Necesita tu approved.",
+        "context_dev_limite": "Llegaste al tope de creditos de Context.dev. Pide un nuevo approved para seguir.",
+        "context_dev_tope_duro": "Llegaste al tope duro de Context.dev. No se puede seguir.",
+        "context_dev_agotado": "Context.dev respondio USAGE_EXCEEDED: sin saldo. Se detiene todo.",
+        "context_dev_error": "Context.dev no pudo completar la consulta.",
+        "context_dev_sin_dominio": "Falta el dominio de la marca.",
         # P15 asistente de marca: chat que llena la marca en 8 pasos.
         "asistente_inicio": "Hola. Voy a ayudarte a crear tu marca. Empecemos: que hace tu marca o tu negocio?",
         "asistente_sugerencia": "Esto es una sugerencia mia. Puedes cambiarla.",
@@ -220,6 +228,14 @@ MENSAJES: dict[str, dict[str, str]] = {
         "originalidad_politica": "AI policy",
         "originalidad_revision_legal": "Automatic review. It does not replace a legal review.",
         "originalidad_falta_marca": "Choose a brand to manage its allowed terms.",
+        # P16B: Context.dev (seed list of brands to avoid).
+        "context_dev_sin_clave": "Missing the Context.dev key (CONTEXT_DEV_API_KEY).",
+        "context_dev_necesita_approved": "This spends Context.dev credits. It needs your approved.",
+        "context_dev_limite": "You reached the Context.dev credit cap. Ask for a new approved to continue.",
+        "context_dev_tope_duro": "You reached the Context.dev hard cap. No more.",
+        "context_dev_agotado": "Context.dev returned USAGE_EXCEEDED: no balance. Stopping.",
+        "context_dev_error": "Context.dev could not complete the query.",
+        "context_dev_sin_dominio": "Missing the brand domain.",
         # P15 brand assistant: chat that fills the brand in 8 steps.
         "asistente_inicio": "Hi. I will help you create your brand. Let's start: what does your brand or business do?",
         "asistente_sugerencia": "This is my suggestion. You can change it.",
