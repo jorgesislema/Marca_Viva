@@ -374,6 +374,7 @@ class ListaBloqueo(Base):
     nota: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     nivel_riesgo: Mapped[str] = mapped_column(String(10), default="medio", nullable=False)  # alto | medio | bajo
     alias: Mapped[list[Any] | None] = mapped_column(JSON, default=list)
+    dominio: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
 
 
@@ -416,6 +417,27 @@ class MarcaReferencia(Base):
     fuente: Mapped[str] = mapped_column(String(80), default="", nullable=False)
     fecha_fuente: Mapped[str] = mapped_column(String(30), default="", nullable=False)
     fecha_consulta: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ContextDevCredito(Base):
+    """Registro de creditos de Context.dev (P16B).
+
+    Context.dev no expone un endpoint de gasto acumulado (solo el saldo en
+    Billing y `key_metadata`/`X-Credits-Used` por request), asi que el programa
+    lleva su propia cuenta. Cada consulta a `/v1/brand` cuesta 10 creditos y a
+    `/v1/brand/search` 1 (leidos de la documentacion oficial). `saldo_reporte`
+    guarda lo que Context.dev reporto en `key_metadata.credits_remaining`.
+    """
+
+    __tablename__ = "context_dev_credito"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cantidad: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    costo: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    clave: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # dominio o nombre consultado
+    detalle: Mapped[str] = mapped_column(String(200), default="", nullable=False)  # brand | search
+    saldo_reporte: Mapped[float | None] = mapped_column(Float)
+    fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
 
 
 class RevisionOriginalidad(Base):
