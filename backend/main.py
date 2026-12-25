@@ -10,7 +10,7 @@ import base64
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from .config import get_config
@@ -49,11 +49,17 @@ from .schemas import (
     PasoSalida,
     PeticionOrquestar,
     ProducirBrief,
+    CarpetaAbrir,
+    CarpetaAjuste,
     ProyectoCrear,
     ProyectoDuplicar,
+    ProyectoReferencias,
     GuiaFilaAgregar,
     GuiaFilaEditar,
     GuiaFilaMover,
+    FormularioAyuda,
+    FormularioBorrador,
+    FormularioIn,
     GuiaIdea,
     GuiaLista,
     GuiaListaAprobar,
@@ -337,6 +343,18 @@ def aprobar_vista_canonica(
     if not resultado.ok:
         raise HTTPException(status_code=409, detail=resultado.error_legible)
     return resultado.datos
+
+
+@app.get("/api/marcas/{marca_id}/ficha_sonora")
+def obtener_ficha_sonora(marca_id: int, db: Session = Depends(get_db)):
+    """Voz de la Ficha Sonora de la marca (para el formulario P22)."""
+    from .models import FichaSonora
+
+    ficha = db.query(FichaSonora).filter_by(marca_id=marca_id).first()
+    return {
+        "voz": getattr(ficha, "voz", "") if ficha else "",
+        "idioma": getattr(ficha, "idioma", "") if ficha else "",
+    }
 
 
 @app.get("/api/marcas/{marca_id}/ficha_personaje")
@@ -1454,6 +1472,7 @@ def crear_proyecto(marca_id: int, datos: ProyectoCrear, db: Session = Depends(ge
         p = crear(
             db, marca_id, nombre=datos.nombre, tipo=datos.tipo,
             plataformas=datos.plataformas, cantidad=datos.cantidad, formato=datos.formato,
+            carpeta_base=datos.carpeta_base,
             idea=datos.idea, brief_id=datos.brief_id,
         )
     except ValueError as exc:
@@ -1500,6 +1519,17 @@ def duplicar_proyecto(proyecto_id: int, datos: ProyectoDuplicar, db: Session = D
     return _proyecto_salida(p)
 
 
+@app.post("/api/proyectos/{proyecto_id}/referencias", status_code=201)
+def guardar_referencias_proyecto(proyecto_id: int, datos: ProyectoReferencias, db: Session = Depends(get_db)):
+    """Guarda imagenes de referencia en 01_referencias del proyecto (P18)."""
+    from .servicios.proyectos import guardar_referencias
+
+    try:
+        return guardar_referencias(db, proyecto_id, [i.model_dump() for i in datos.items])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.post("/api/proyectos/{proyecto_id}/abrir-carpeta")
 def abrir_carpeta_proyecto(proyecto_id: int, db: Session = Depends(get_db)):
     """Abre la carpeta del proyecto en el explorador (solo local, P18)."""
@@ -1543,6 +1573,134 @@ def restaurar_proyecto(proyecto_id: int, db: Session = Depends(get_db)):
     if not restaurar(db, proyecto_id):
         raise HTTPException(status_code=404, detail="Proyecto no encontrado o no esta en la papelera.")
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ P21 carpeta elegible
+@app.get("/api/ajustes/carpeta-proyectos")
+def ver_carpeta_ajuste(db: Session = Depends(get_db)):
+    """Carpeta base actual de proyectos (Ajustes, P21)."""
+    from .servicios.proyectos import carpeta_default, obtener_carpeta_base
+
+    ruta = obtener_carpeta_base(db)
+    return {
+        "ruta": str(ruta),
+        "es_default": str(ruta) == str(carpeta_default()),
+        "existe": ruta.exists(),
+    }
+
+
+@app.put("/api/ajustes/carpeta-proyectos")
+def guardar_carpeta_ajuste(datos: CarpetaAjuste, db: Session = Depends(get_db)):
+    """Guarda la carpeta elegida en la base (tabla ajuste, no .env) (P21)."""
+    from .servicios.proyectos import guardar_carpeta_base
+
+    try:
+        ruta = guardar_carpeta_base(db, datos.ruta)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ruta": str(ruta)}
+
+
+@app.post("/api/ajustes/carpeta-proyectos/restablecer")
+def restablecer_carpeta_ajuste(db: Session = Depends(get_db)):
+    """Vuelve a la carpeta del programa (storage/proyectos/) (P21)."""
+    from .servicios.proyectos import restablecer_carpeta_base
+
+    return {"ruta": str(restablecer_carpeta_base(db))}
+
+
+def _es_local(request: Request) -> bool:
+    cliente = request.client.host if request.client else ""
+    return cliente in ("127.0.0.1", "::1", "localhost")
+
+
+@app.post("/api/sistema/elegir-carpeta")
+def elegir_carpeta_sistema(request: Request):
+    """Abre el dialogo de Windows (tkinter) en este equipo, solo local (P21)."""
+    if not _es_local(request):
+        raise HTTPException(status_code=403, detail="Solo en este equipo.")
+    try:
+        import tkinter
+        from tkinter import filedialog
+
+        raiz = tkinter.Tk()
+        raiz.withdraw()
+        raiz.attributes("-topmost", True)
+        ruta = filedialog.askdirectory(parent=raiz, title="Elige donde guardar los proyectos")
+        raiz.destroy()
+    except Exception:
+        raise HTTPException(status_code=501, detail="Sin ventana de carpetas: pega la ruta a mano.")
+    return {"ruta": ruta or ""}
+
+
+@app.post("/api/sistema/abrir-carpeta")
+def abrir_carpeta_sistema(request: Request, datos: CarpetaAbrir):
+    """Abre una carpeta en el Explorador de este equipo, solo local (P21)."""
+    from pathlib import Path as _Path
+
+    if not _es_local(request):
+        raise HTTPException(status_code=403, detail="Solo en este equipo.")
+    ruta = _Path(datos.ruta)
+    if not ruta.is_dir():
+        raise HTTPException(status_code=404, detail="La carpeta no existe.")
+    import os
+
+    try:
+        os.startfile(str(ruta))  # noqa: S606 - solo local
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="No pude abrir la carpeta.") from exc
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ P22 formulario
+@app.get("/api/formulario-proyecto/borrador")
+def ver_borrador_formulario(db: Session = Depends(get_db)):
+    """Borrador guardado del formulario de nuevo proyecto (P22)."""
+    from .servicios.formulario_proyecto import obtener_borrador
+
+    return {"formulario": obtener_borrador(db)}
+
+
+@app.put("/api/formulario-proyecto/borrador")
+def guardar_borrador_formulario(datos: FormularioBorrador, db: Session = Depends(get_db)):
+    """Guarda el borrador del formulario (auto-guardado cada 5 s, P22)."""
+    from .servicios.formulario_proyecto import guardar_borrador
+
+    guardar_borrador(db, datos.formulario)
+    return {"ok": True}
+
+
+@app.post("/api/formulario-proyecto/validar")
+def validar_formulario_proyecto(datos: FormularioIn, db: Session = Depends(get_db)):
+    """Errores por campo del formulario (P22)."""
+    from .servicios.formulario_proyecto import validar_formulario
+
+    return {"errores": validar_formulario(datos.formulario, db)}
+
+
+@app.post("/api/formulario-proyecto/crear")
+def crear_formulario_proyecto(datos: FormularioIn, db: Session = Depends(get_db)):
+    """Crea proyecto + brief + escenas/lista y abre la Guia en el Paso 2 (P22)."""
+    from .servicios.formulario_proyecto import crear_desde_formulario
+
+    try:
+        res = crear_desde_formulario(db, datos.formulario, aprobado_gasto=datos.aprobado_gasto)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if res.get("errores"):
+        raise HTTPException(status_code=422, detail=res["errores"])
+    return res
+
+
+@app.post("/api/formulario-proyecto/ayuda")
+def ayuda_formulario_proyecto(datos: FormularioAyuda, db: Session = Depends(get_db)):
+    """Agente 'Ayudame a llenarlo': llena campos sin crear nada (P22)."""
+    from .servicios.formulario_proyecto import ayuda
+
+    return ayuda(
+        db, datos.formulario, datos.mensaje,
+        aprobado_gasto=datos.aprobado_gasto,
+    )
 
 
 # ------------------------------------------------------------------ P19 guia
@@ -1606,9 +1764,10 @@ def guia_lista(proyecto_id: int, datos: GuiaLista, db: Session = Depends(get_db)
     from .servicios.guia import crear_lista
 
     try:
-        return crear_lista(db, proyecto_id, datos.plan)
+        return crear_lista(db, proyecto_id, datos.plan, aprobado_gasto=datos.aprobado_gasto)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        codigo = 422 if "IA_REAL_SIN_APROBAR" in str(exc) else 404
+        raise HTTPException(status_code=codigo, detail=str(exc)) from exc
 
 
 @app.patch("/api/proyectos/{proyecto_id}/lista/{fila_id}")
@@ -1759,7 +1918,8 @@ def mensaje_asistente(sesion_id: int, datos: MensajeAsistente, db: Session = Dep
 
     try:
         return procesar_mensaje(
-            db, sesion_id, texto=datos.texto, accion=datos.accion, idioma=datos.idioma
+            db, sesion_id, texto=datos.texto, accion=datos.accion, idioma=datos.idioma,
+            aprobado_gasto=datos.aprobado_gasto,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
