@@ -2,9 +2,9 @@
 // P16: pestanas de originalidad (lista de bloqueo, permitidas, politica).
 
 import { useEffect, useState } from 'react'
-import { get, post, del } from '../api.js'
+import { get, post, put, del } from '../api.js'
 import { useApp } from '../store.jsx'
-import { Tarjeta, Titulo, Boton, AvisoError, Esqueleto } from '../components/ui.jsx'
+import { Tarjeta, Titulo, Boton, AvisoError, Esqueleto, Insignia } from '../components/ui.jsx'
 
 function ListaBloqueo() {
   const { es } = useApp()
@@ -156,6 +156,107 @@ function Politica() {
   )
 }
 
+function CarpetaProyectos() {
+  const { es } = useApp()
+  const [ruta, setRuta] = useState('')
+  const [esDefault, setEsDefault] = useState(true)
+  const [existe, setExiste] = useState(true)
+  const [pegada, setPegada] = useState('')
+  const [mostrarPegar, setMostrarPegar] = useState(false)
+  const [error, setError] = useState('')
+  const [aviso, setAviso] = useState('')
+  const [guardando, setGuardando] = useState(false)
+
+  const cargar = () => {
+    get('/api/ajustes/carpeta-proyectos')
+      .then((r) => { setRuta(r.ruta); setEsDefault(r.es_default); setExiste(r.existe) })
+      .catch(() => setError(es('error_red')))
+  }
+  useEffect(cargar, [])
+
+  const mapear = (msg) => {
+    const m = String(msg || '')
+    if (m.includes('sistema')) return es('carpeta_sistema')
+    if (m.includes('espacio')) return es('carpeta_sin_espacio')
+    if (m.includes('escribir')) return es('carpeta_no_escribible')
+    return m || es('error_generico')
+  }
+
+  const guardar = async (texto) => {
+    if (!texto || !String(texto).trim()) return
+    setGuardando(true)
+    setError('')
+    setAviso('')
+    try {
+      const r = await put('/api/ajustes/carpeta-proyectos', { ruta: String(texto).trim() })
+      setRuta(r.ruta)
+      setEsDefault(false)
+      setExiste(true)
+      setAviso(es('carpeta_guardada'))
+    } catch (e) {
+      setError(mapear(e.message))
+    } finally {
+      setGuardando(false)
+    }
+  }
+
+  const elegirVentana = async () => {
+    setError('')
+    try {
+      const r = await post('/api/sistema/elegir-carpeta', {})
+      if (r.ruta) await guardar(r.ruta)
+    } catch {
+      setMostrarPegar(true)
+    }
+  }
+
+  const restablecer = async () => {
+    try {
+      const r = await post('/api/ajustes/carpeta-proyectos/restablecer', {})
+      setRuta(r.ruta)
+      setEsDefault(true)
+      setExiste(true)
+      setAviso(es('carpeta_guardada'))
+    } catch (e) { setError(mapear(e.message)) }
+  }
+
+  const abrir = async () => {
+    setError('')
+    try {
+      await post('/api/sistema/abrir-carpeta', { ruta })
+    } catch (e) { setError(mapear(e.message)) }
+  }
+
+  return (
+    <Tarjeta>
+      <Titulo>{es('carpeta_titulo')}</Titulo>
+      <p className="text-lg font-medium text-texto break-all mt-2">{ruta || '...'}</p>
+      {!existe && <p className="text-sm text-error mt-1">{es('carpeta_no_existe')}</p>}
+      {aviso && <div className="bg-exito/10 text-exito rounded-xl px-4 py-3 mt-3 text-sm">{aviso}</div>}
+      <AvisoError mensaje={error} alReintentar={() => setError('')} />
+      <div className="flex gap-2 mt-3 flex-wrap">
+        <Boton onClick={elegirVentana} disabled={guardando}>{es('carpeta_cambiar')}</Boton>
+        <Boton variante="secundario" onClick={abrir}>{es('carpeta_abrir')}</Boton>
+        <Boton variante="fantasma" onClick={restablecer} disabled={esDefault}>{es('carpeta_restablecer')}</Boton>
+      </div>
+      {mostrarPegar && (
+        <div className="mt-3 space-y-2">
+          <input
+            value={pegada}
+            onChange={(e) => setPegada(e.target.value)}
+            placeholder={es('carpeta_pegar_ayuda')}
+            className="w-full min-h-[44px] rounded-xl border border-borde bg-fondo px-3 text-sm text-texto"
+          />
+          <Boton variante="exito" onClick={() => guardar(pegada)} disabled={guardando || !pegada.trim()}>
+            {es('guardar_aqui')}
+          </Boton>
+        </div>
+      )}
+      <p className="text-xs text-texto-suave mt-3">{es('carpeta_aviso')}</p>
+    </Tarjeta>
+  )
+}
+
 export default function Ajustes() {
   const { es, idioma, setIdioma, tema, setTema, marca } = useApp()
   const [gob, setGob] = useState(null)
@@ -226,6 +327,8 @@ export default function Ajustes() {
           <p className="text-sm text-texto-suave mt-2">{es('ajustes_simulado_aviso')}</p>
         )}
       </Tarjeta>
+
+      <CarpetaProyectos />
 
       <Tarjeta>
         <Titulo>{es('ajustes_limites')}</Titulo>
