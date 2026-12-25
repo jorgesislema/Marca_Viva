@@ -49,6 +49,17 @@ from .schemas import (
     PasoSalida,
     PeticionOrquestar,
     ProducirBrief,
+    ProyectoCrear,
+    ProyectoDuplicar,
+    GuiaFilaAgregar,
+    GuiaFilaEditar,
+    GuiaFilaMover,
+    GuiaIdea,
+    GuiaLista,
+    GuiaListaAprobar,
+    GuiaParteGenerar,
+    GuiaPlan,
+    GuiaRespuesta,
     PublicarRed,
     RechazarBrief,
     RechazarPuerta,
@@ -63,6 +74,7 @@ from .schemas import (
     NombreVerificar,
     TrabajoCrear,
     TrabajoSalida,
+    TomaEditar,
     VistaAprobar,
 )
 from .agentes.comentarios import AsistenteComentarios
@@ -736,7 +748,12 @@ def _toma_salida(toma: Toma) -> dict:
         "escena": toma.escena,
         "accion": toma.accion,
         "encuadre": toma.encuadre,
+        "texto": toma.texto,
+        "duracion": toma.duracion,
         "keyframe_ruta": toma.keyframe_ruta,
+        "keyframe_final_ruta": toma.keyframe_final_ruta,
+        "continuidad": toma.continuidad,
+        "continuidad_detalle": toma.continuidad_detalle or {},
         "estado": toma.estado,
         "intentos": toma.intentos,
         "umbral": toma.umbral,
@@ -785,6 +802,29 @@ def aprobar_toma(marca_id: int, pieza_id: int, toma_id: int, datos: AprobarToma,
     if not ok:
         raise HTTPException(status_code=404, detail="Toma no encontrada.")
     return _toma_salida(db.get(Toma, toma_id))
+
+
+@app.patch("/api/marcas/{marca_id}/piezas/{pieza_id}/tomas/{toma_id}")
+def editar_toma(
+    marca_id: int, pieza_id: int, toma_id: int, datos: TomaEditar, db: Session = Depends(get_db)
+):
+    """Edita una toma de la lista editable (P17 Tarea 2): texto s-s, duracion."""
+    _asegurar_marca(db, marca_id)
+    toma = db.get(Toma, toma_id)
+    if toma is None or toma.marca_id != marca_id or toma.pieza_id != pieza_id:
+        raise HTTPException(status_code=404, detail="Toma no encontrada.")
+    if datos.texto:
+        toma.texto = datos.texto.strip()
+    if datos.duracion > 0:
+        # Nunca mas de VIDEO_SEGUNDOS_MAX_TOMA (P08 reglas de toma).
+        toma.duracion = min(datos.duracion, float(get_config().settings.video_segundos_max_toma))
+    if datos.accion:
+        toma.accion = datos.accion.strip()
+    if datos.encuadre:
+        toma.encuadre = datos.encuadre.strip()
+    db.commit()
+    db.refresh(toma)
+    return _toma_salida(toma)
 
 
 @app.post("/api/marcas/{marca_id}/piezas/{pieza_id}/animar")
@@ -1378,6 +1418,330 @@ def verificar_nombre(datos: NombreVerificar, db: Session = Depends(get_db)):
         return verificar(db, datos.nombre, aprobado_gasto=datos.aprobado_gasto)
     except Exception as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+# ------------------------------------------------------------------ P18 proyectos
+def _proyecto_salida(p, subcarpetas=None) -> dict:
+    from .servicios.proyectos import SUBCARPETAS
+
+    return {
+        "id": p.id,
+        "marca_id": p.marca_id,
+        "nombre": p.nombre,
+        "nombre_limpio": p.nombre_limpio,
+        "tipo": p.tipo,
+        "estado": p.estado,
+        "carpeta_ruta": p.carpeta_ruta,
+        "plataformas": p.plataformas or [],
+        "cantidad": p.cantidad,
+        "formato": getattr(p, "formato", "") or "",
+        "idea": p.idea,
+        "brief_id": p.brief_id,
+        "gasto_creditos": p.gasto_creditos,
+        "gasto_dinero": p.gasto_dinero,
+        "subcarpetas": subcarpetas if subcarpetas is not None else SUBCARPETAS.get(p.tipo, []),
+        "creado_en": p.creado_en.isoformat() if p.creado_en else None,
+    }
+
+
+@app.post("/api/marcas/{marca_id}/proyectos", status_code=201)
+def crear_proyecto(marca_id: int, datos: ProyectoCrear, db: Session = Depends(get_db)):
+    """Crea el proyecto y su carpeta (P18). Sin gasto real en este paso."""
+    _asegurar_marca(db, marca_id)
+    from .servicios.proyectos import crear_proyecto as crear
+
+    try:
+        p = crear(
+            db, marca_id, nombre=datos.nombre, tipo=datos.tipo,
+            plataformas=datos.plataformas, cantidad=datos.cantidad, formato=datos.formato,
+            idea=datos.idea, brief_id=datos.brief_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _proyecto_salida(p)
+
+
+@app.get("/api/marcas/{marca_id}/proyectos")
+def listar_proyectos(marca_id: int, estado: str = "", tipo: str = "", db: Session = Depends(get_db)):
+    """Lista de proyectos de la marca (P18)."""
+    _asegurar_marca(db, marca_id)
+    from .servicios.proyectos import asegurar_importado, listar_proyectos as listar
+
+    asegurar_importado(db, marca_id)  # migra lo preexistente si hace falta.
+    return [_proyecto_salida(p) for p in listar(db, marca_id, estado, tipo)]
+
+
+@app.get("/api/proyectos/{proyecto_id}")
+def obtener_proyecto(proyecto_id: int, db: Session = Depends(get_db)):
+    """Proyecto, subcarpetas y estado de cada paso (P18)."""
+    from .servicios.proyectos import obtener_proyecto as obtener
+
+    p = obtener(db, proyecto_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+    import os
+
+    carpetas = []
+    raiz = p.carpeta_ruta
+    if raiz and os.path.isdir(raiz):
+        carpetas = sorted(d for d in os.listdir(raiz) if os.path.isdir(os.path.join(raiz, d)))
+    return _proyecto_salida(p, subcarpetas=carpetas)
+
+
+@app.post("/api/proyectos/{proyecto_id}/duplicar", status_code=201)
+def duplicar_proyecto(proyecto_id: int, datos: ProyectoDuplicar, db: Session = Depends(get_db)):
+    """Copia brief y referencias a un proyecto nuevo (otro tipo, P18)."""
+    from .servicios.proyectos import duplicar_proyecto as duplicar
+
+    try:
+        p = duplicar(db, proyecto_id, datos.tipo)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _proyecto_salida(p)
+
+
+@app.post("/api/proyectos/{proyecto_id}/abrir-carpeta")
+def abrir_carpeta_proyecto(proyecto_id: int, db: Session = Depends(get_db)):
+    """Abre la carpeta del proyecto en el explorador (solo local, P18)."""
+    from .servicios.proyectos import abrir_carpeta
+
+    ruta = abrir_carpeta(db, proyecto_id)
+    if ruta is None:
+        raise HTTPException(status_code=404, detail="Carpeta no encontrada.")
+    return {"ruta": ruta}
+
+
+@app.post("/api/proyectos/{proyecto_id}/archivar")
+def archivar_proyecto(proyecto_id: int, db: Session = Depends(get_db)):
+    """Archiva el proyecto (P18)."""
+    from .servicios.proyectos import archivar_proyecto as archivar
+
+    if not archivar(db, proyecto_id):
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+    return {"ok": True}
+
+
+@app.delete("/api/proyectos/{proyecto_id}")
+def borrar_proyecto(proyecto_id: int, nombre: str = "", db: Session = Depends(get_db)):
+    """Borra el proyecto: exige escribir su nombre y mueve la carpeta a la papelera (P18)."""
+    from .servicios.proyectos import borrar_proyecto as borrar
+
+    try:
+        borrado = borrar(db, proyecto_id, nombre)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not borrado:
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+    return {"ok": True}
+
+
+@app.post("/api/proyectos/{proyecto_id}/restaurar")
+def restaurar_proyecto(proyecto_id: int, db: Session = Depends(get_db)):
+    """Deshace el borrado: devuelve la carpeta desde la papelera (P18)."""
+    from .servicios.proyectos import restaurar_proyecto as restaurar
+
+    if not restaurar(db, proyecto_id):
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado o no esta en la papelera.")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ P19 guia
+def _guia_ok(fn):
+    """Envuelve una funcion de la guia: ValueError -> 422."""
+    def envolver(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return envolver
+
+
+@app.get("/api/proyectos/{proyecto_id}/guia")
+def guia_estado(proyecto_id: int, db: Session = Depends(get_db)):
+    """Estado de la guia (paso actual, resumen, lista activa). P19."""
+    from .servicios.guia import estado_guia
+
+    try:
+        return estado_guia(db, proyecto_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/guia/idea")
+def guia_idea(proyecto_id: int, datos: GuiaIdea, db: Session = Depends(get_db)):
+    """Paso 1: guarda la idea y devuelve la siguiente pregunta o el resumen."""
+    from .servicios.guia import guardar_idea
+
+    try:
+        return guardar_idea(db, proyecto_id, datos.texto)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/guia/respuesta")
+def guia_respuesta(proyecto_id: int, datos: GuiaRespuesta, db: Session = Depends(get_db)):
+    """Paso 1: guarda una respuesta y devuelve la siguiente pregunta o resumen."""
+    from .servicios.guia import guardar_respuesta
+
+    try:
+        return guardar_respuesta(db, proyecto_id, datos.clave, datos.valor)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/guia/plan")
+def guia_plan(proyecto_id: int, datos: GuiaPlan, db: Session = Depends(get_db)):
+    """Paso 2: propone plan y costo estimado."""
+    from .servicios.guia import armar_plan
+
+    try:
+        return armar_plan(db, proyecto_id, datos.resumen, datos.cantidad)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/lista")
+def guia_lista(proyecto_id: int, datos: GuiaLista, db: Session = Depends(get_db)):
+    """Paso 3: escribe la lista de prompts (version 1)."""
+    from .servicios.guia import crear_lista
+
+    try:
+        return crear_lista(db, proyecto_id, datos.plan)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.patch("/api/proyectos/{proyecto_id}/lista/{fila_id}")
+def guia_editar_fila(proyecto_id: int, fila_id: int, datos: GuiaFilaEditar, db: Session = Depends(get_db)):
+    """Edita una celda de la lista (editable). Si esta congelada, version nueva."""
+    from .servicios.guia import editar_fila
+
+    cambios = {k: v for k, v in datos.model_dump().items() if v is not None}
+    try:
+        return editar_fila(db, proyecto_id, fila_id, cambios)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/lista/filas", status_code=201)
+def guia_agregar_fila(proyecto_id: int, datos: GuiaFilaAgregar, db: Session = Depends(get_db)):
+    """Agrega una fila al final de la lista (P19)."""
+    from .servicios.guia import agregar_fila
+
+    try:
+        return agregar_fila(db, proyecto_id, datos.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/proyectos/{proyecto_id}/lista/{fila_id}")
+def guia_eliminar_fila(proyecto_id: int, fila_id: int, db: Session = Depends(get_db)):
+    """Borra una fila y renumera la lista (P19)."""
+    from .servicios.guia import eliminar_fila
+
+    try:
+        return eliminar_fila(db, proyecto_id, fila_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/lista/{fila_id}/mover")
+def guia_mover_fila(proyecto_id: int, fila_id: int, datos: GuiaFilaMover, db: Session = Depends(get_db)):
+    """Sube o baja una fila en la lista (P19)."""
+    from .servicios.guia import mover_fila
+
+    try:
+        return mover_fila(db, proyecto_id, fila_id, datos.direccion)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/lista/{fila_id}/rehacer")
+def guia_rehacer_fila(proyecto_id: int, fila_id: int, db: Session = Depends(get_db)):
+    """Pide otra version de la fila (P19)."""
+    from .servicios.guia import rehacer_fila
+
+    try:
+        return rehacer_fila(db, proyecto_id, fila_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/lista/aprobar")
+def guia_aprobar_lista(proyecto_id: int, datos: GuiaListaAprobar, db: Session = Depends(get_db)):
+    """Congela la lista si ninguna fila esta marcada por el Revisor (P19)."""
+    from .servicios.guia import aprobar_lista
+
+    try:
+        return aprobar_lista(db, proyecto_id, datos.version)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/partes/baratas/aprobar")
+def guia_aprobar_baratas(proyecto_id: int, db: Session = Depends(get_db)):
+    """Aprueba SOLO las partes de costo 0 (nunca las de pago). P19."""
+    from .servicios.guia import aprobar_baratas
+
+    try:
+        return aprobar_baratas(db, proyecto_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/partes/{numero}/generar")
+def guia_generar_parte(proyecto_id: int, numero: int, datos: GuiaParteGenerar, db: Session = Depends(get_db)):
+    """Genera UNA parte (imagen + puntajes + continuidad). Solo en orden."""
+    from .servicios.guia import generar_parte
+
+    try:
+        return generar_parte(db, proyecto_id, numero, datos.aprobado_gasto)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/partes/{numero}/aprobar")
+def guia_aprobar_parte(proyecto_id: int, numero: int, db: Session = Depends(get_db)):
+    """Aprueba la parte: solo pasa a la siguiente si la anterior esta aprobada."""
+    from .servicios.guia import aprobar_parte
+
+    try:
+        return aprobar_parte(db, proyecto_id, numero)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/pausar")
+def guia_pausar(proyecto_id: int, db: Session = Depends(get_db)):
+    """Guarda donde quedo (pausa)."""
+    from .servicios.guia import pausar
+
+    try:
+        return pausar(db, proyecto_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/reanudar")
+def guia_reanudar(proyecto_id: int, db: Session = Depends(get_db)):
+    """Vuelve exacto al paso donde quedo."""
+    from .servicios.guia import reanudar
+
+    try:
+        return reanudar(db, proyecto_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/proyectos/{proyecto_id}/paquete")
+def guia_paquete(proyecto_id: int, db: Session = Depends(get_db)):
+    """Paso final: arma 09_paquete y marca el proyecto exportado."""
+    from .servicios.guia import paquete
+
+    try:
+        return paquete(db, proyecto_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 # ------------------------------------------------------------------ P15 asistente
