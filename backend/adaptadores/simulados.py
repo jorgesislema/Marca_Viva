@@ -197,14 +197,22 @@ class SimuladoVision(AdaptadorBase):
     proveedor = "simulado"
     orden = 0
 
-    def ejecutar(self, imagen: str = "", ficha: Any = None, **_: Any) -> Resultado:
+    def ejecutar(self, imagen: str = "", ficha: Any = None, imagen_anterior: str = "", **_: Any) -> Resultado:
         rasgos = {}
         if ficha is not None and hasattr(ficha, "rasgos_invariables") and ficha.rasgos_invariables:
             rasgos = {k: 0.9 for k in ficha.rasgos_invariables.keys()}
         if not rasgos:
             rasgos = {"expresion": 0.9, "paleta": 0.85, "estilo": 0.88}
         motivo = "Simulado: el personaje se mantiene consistente con el ancla."
-        return exito(self.proveedor, 0.0, puntajes=rasgos, motivo=motivo)
+        datos: dict[str, Any] = {"puntajes": rasgos, "motivo": motivo}
+        # P17 Tarea 2: continuidad contra la toma anterior (posicion, pose,
+        # objetos, ropa). En simulado se considera que sigue (0.9).
+        if imagen_anterior:
+            datos["continuidad"] = 0.9
+            datos["continuidad_detalle"] = {
+                "posicion": 0.9, "pose": 0.9, "objetos": 0.9, "ropa": 0.9,
+            }
+        return exito(self.proveedor, 0.0, **datos)
 
 
 SIMULADOS_POR_TIPO: dict[str, type[AdaptadorBase]] = {
