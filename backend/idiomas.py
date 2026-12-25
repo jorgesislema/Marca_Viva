@@ -130,7 +130,7 @@ MENSAJES: dict[str, dict[str, str]] = {
         "asistente_crear": "Crear mi marca",
         "asistente_editar": "Editar",
         "asistente_resumen": "Resumen de tu marca",
-        "asistente_entiendi": "Entendi: {resumen}",
+        "asistente_entiendi": "Perfecto, lo guardo en tu marca: {resumen}.",
         "asistente_fuera_tema": "Perdon, no entendi eso. Volvamos a lo que estabamos hablando.",
     },
     "en": {
@@ -254,7 +254,7 @@ MENSAJES: dict[str, dict[str, str]] = {
         "asistente_crear": "Create my brand",
         "asistente_editar": "Edit",
         "asistente_resumen": "Your brand summary",
-        "asistente_entiendi": "I understood: {resumen}",
+        "asistente_entiendi": "Got it, saving this to your brand: {resumen}.",
         "asistente_fuera_tema": "Sorry, I did not get that. Let's go back to what we were talking about.",
     },
 }
