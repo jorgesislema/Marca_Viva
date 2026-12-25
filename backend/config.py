@@ -196,7 +196,7 @@ def _load_settings() -> Settings:
         whatsapp_token=env.get("WHATSAPP_TOKEN", ""),
         marcaviva_redirect_uri=env.get("MARCAVIVA_REDIRECT_URI", ""),
         context_dev_api_key=env.get("CONTEXT_DEV_API_KEY", ""),
-        context_dev_base_url=env.get("CONTEXT_DEV_BASE_URL", "https://api.context.dev/v1"),
+        context_dev_base_url=env.get("CONTEXT_DEV_BASE_URL") or "https://api.context.dev/v1",
         context_dev_creditos_max=_int(env.get("CONTEXT_DEV_CREDITOS_MAX"), 4000),
         context_dev_creditos_tope_duro=_int(env.get("CONTEXT_DEV_CREDITOS_TOPE_DURO"), 5000),
         context_dev_brand_costo=_int(env.get("CONTEXT_DEV_BRAND_COSTO"), 10),
