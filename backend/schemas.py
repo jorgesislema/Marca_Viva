@@ -270,12 +270,46 @@ class ProyectoCrear(BaseModel):
     plataformas: list[str] = Field(default_factory=list)
     cantidad: int = Field(default=6, ge=1, le=20)
     formato: str = ""
+    carpeta_base: str = ""
     idea: str = ""
     brief_id: int | None = None
 
 
 class ProyectoDuplicar(BaseModel):
     tipo: str = Field(pattern="^(video|secuencia_animacion|set_publicitario)$")
+
+
+class ProyectoReferenciaItem(BaseModel):
+    nombre: str = "referencia"
+    contenido_base64: str = ""
+    nota: str = ""
+
+
+class ProyectoReferencias(BaseModel):
+    items: list[ProyectoReferenciaItem] = Field(default_factory=list)
+
+
+class CarpetaAjuste(BaseModel):
+    ruta: str = ""
+
+
+class CarpetaAbrir(BaseModel):
+    ruta: str = ""
+
+
+class FormularioIn(BaseModel):
+    formulario: dict[str, Any] = Field(default_factory=dict)
+    aprobado_gasto: bool = False
+
+
+class FormularioBorrador(BaseModel):
+    formulario: dict[str, Any] = Field(default_factory=dict)
+
+
+class FormularioAyuda(BaseModel):
+    formulario: dict[str, Any] = Field(default_factory=dict)
+    mensaje: str = ""
+    aprobado_gasto: bool = False
 
 
 # ------------------------------------------------------------------ P19 guia
@@ -295,6 +329,7 @@ class GuiaPlan(BaseModel):
 
 class GuiaLista(BaseModel):
     plan: dict[str, Any] = Field(default_factory=dict)
+    aprobado_gasto: bool = False
 
 
 class GuiaListaAprobar(BaseModel):
@@ -390,6 +425,7 @@ class MensajeAsistente(BaseModel):
     texto: str = ""
     accion: str = ""  # "" | no_se | aprobar | editar
     idioma: str = "es"
+    aprobado_gasto: bool = False
 
 
 class CandidatosSolicitud(BaseModel):
