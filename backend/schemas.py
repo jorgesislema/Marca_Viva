@@ -332,3 +332,18 @@ class CandidatoElegir(BaseModel):
 
 class CrearMarcaAsistente(BaseModel):
     idioma: str = "es"
+
+
+# ------------------------------------------------------------------ P16B (Context.dev)
+class SemillaImportar(BaseModel):
+    contenido: str = Field(min_length=1)
+
+
+class SemillaEnriquecer(BaseModel):
+    limite: int = Field(default=0, ge=0)
+    aprobado_gasto: bool = False
+
+
+class NombreVerificar(BaseModel):
+    nombre: str = Field(min_length=1, max_length=120)
+    aprobado_gasto: bool = False
