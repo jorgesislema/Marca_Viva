@@ -381,5 +381,17 @@
   "err_idioma_requerido": "Elige el idioma.",
   "err_texto_invalido": "Elige como quieres el texto.",
   "err_guion_requerido": "Pega tu guion.",
-  "err_prompts_requeridos": "Escribe al menos un prompt."
+  "err_prompts_requeridos": "Escribe al menos un prompt.",
+  "calendario_anterior": "Mes anterior",
+  "calendario_siguiente": "Mes siguiente",
+  "calendario_titulo": "Titulo del evento",
+  "calendario_fecha": "Fecha",
+  "calendario_plataforma": "Plataforma (opcional)",
+  "calendario_nota": "Nota (opcional)",
+  "calendario_nuevo": "Nuevo evento",
+  "calendario_agregar": "Agregar evento",
+  "calendario_borrar": "Borrar evento",
+  "calendario_proximos": "Eventos",
+  "guia_progreso": "Progreso: {hechas} de {total} partes aprobadas",
+  "guia_generando": "Generando esta parte..."
 }
