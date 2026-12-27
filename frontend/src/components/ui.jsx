@@ -1,6 +1,7 @@
 // Componentes UI reutilizables (P10): botones tactiles >=44px, tarjetas,
 // esqueletos de carga y estados vacios amables. Sin textos fijos.
 
+import { useEffect, useState } from 'react'
 import { useApp } from '../store.jsx'
 import { useNavigate } from 'react-router-dom'
 
@@ -123,6 +124,32 @@ export function TarjetaSinMarca() {
 
 export function CintaSimulado() {
   const { es } = useApp()
+  const [simulado, setSimulado] = useState(null)
+
+  // La cinta refleja el modo REAL del servidor (antes era fija y siempre
+  // decia "simulado" aunque el backend ya estuviera en modo real).
+  useEffect(() => {
+    let vivo = true
+    fetch('/api/salud')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => { if (vivo && s) setSimulado(s.modo_simulado !== false) })
+      .catch(() => { if (vivo) setSimulado(true) })
+    return () => { vivo = false }
+  }, [])
+
+  if (simulado === null) return null
+  if (!simulado) {
+    return (
+      <span
+        role="status"
+        title={es('modo_real')}
+        className="inline-flex items-center gap-1 rounded-full bg-exito/10 text-exito border border-exito/30 text-[11px] font-semibold px-2.5 py-1 whitespace-nowrap"
+      >
+        <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-exito" />
+        {es('modo_real')}
+      </span>
+    )
+  }
   return (
     <span
       role="status"
