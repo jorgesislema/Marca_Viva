@@ -19,12 +19,13 @@ from pydantic import BaseModel, Field
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Variables obligatorias cuando se corre en modo real (MODO_SIMULADO=false).
+# Solo las de proveedores YA implementados (texto LLM e imagen SenseNova):
+# el video real sigue siendo stub y no debe bloquear toda la app (T32).
 # Sin estas claves no se puede llamar a un proveedor de pago, asi que el
 # servidor se degrada a modo simulado.
 CLAVES_OBLIGATORIAS_REAL = (
     "SENSENOVA_API_KEY",
     "LLM_API_KEY",
-    "VIDEO_API_KEY",
 )
 
 
