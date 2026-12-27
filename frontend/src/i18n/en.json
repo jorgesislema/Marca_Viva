@@ -381,5 +381,17 @@
   "err_idioma_requerido": "Choose the language.",
   "err_texto_invalido": "Choose how you want the text.",
   "err_guion_requerido": "Paste your script.",
-  "err_prompts_requeridos": "Write at least one prompt."
+  "err_prompts_requeridos": "Write at least one prompt.",
+  "calendario_anterior": "Previous month",
+  "calendario_siguiente": "Next month",
+  "calendario_titulo": "Event title",
+  "calendario_fecha": "Date",
+  "calendario_plataforma": "Platform (optional)",
+  "calendario_nota": "Note (optional)",
+  "calendario_nuevo": "New event",
+  "calendario_agregar": "Add event",
+  "calendario_borrar": "Delete event",
+  "calendario_proximos": "Events",
+  "guia_progreso": "Progress: {hechas} of {total} parts approved",
+  "guia_generando": "Generating this part..."
 }
