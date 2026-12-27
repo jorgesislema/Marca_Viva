@@ -408,6 +408,7 @@ def crear_desde_formulario(db: Any, formulario: dict[str, Any], aprobado_gasto: 
         "marca": marca.nombre,
         "tono": getattr(marca, "tono_texto", "") or "",
         "paleta": getattr(marca, "paleta", {}) or {},
+        "referencia": str((form.get("imagenes") or [{}])[0].get("nombre") or "") if form.get("imagenes") else "",
     }
     contexto = {
         "para_quien": "", "que_sentir": "", "lugar": "",
@@ -454,10 +455,15 @@ def crear_desde_formulario(db: Any, formulario: dict[str, Any], aprobado_gasto: 
         db.flush()
         duracion = float(form.get("duracion_segundos") or 3)
         for i, esc in enumerate(escenas, 1):
+            # Si el guion trae tiempos explicitos (tabla por tiempo), se respetan;
+            # si no, se calculan para video y quedan vacios para secuencia.
+            seg2 = esc.get("segundo_a_segundo") or (
+                _segundo_a_segundo(esc["que_pasa"], duracion) if tipo == "video" else ""
+            )
             db.add(ListaFila(
                 lista_id=lista.id, numero=i,
                 que_pasa=esc["que_pasa"], prompt_imagen=esc["prompt_imagen"],
-                segundo_a_segundo=_segundo_a_segundo(esc["que_pasa"], duracion) if tipo == "video" else "",
+                segundo_a_segundo=seg2,
                 empieza_desde="ancla" if i == 1 else "ultimo_cuadro_anterior",
                 sonido_texto=esc.get("texto_voz") or ("" if tipo == "set_publicitario" else "[COMPLETAR: voz]"),
                 costo=0.0, estado="pendiente",
@@ -472,6 +478,7 @@ def crear_desde_formulario(db: Any, formulario: dict[str, Any], aprobado_gasto: 
     paso = guia_svc._paso_actual(db, proyecto)
     datos = dict(paso.datos or {})
     datos["idea"] = str(form.get("descripcion") or "")
+    datos["guion"] = str(form.get("guion") or "")
     datos["resumen"] = [str(form.get("descripcion") or "")]
     paso.datos = datos
     db.flush()
