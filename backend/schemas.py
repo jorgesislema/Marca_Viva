@@ -312,6 +312,17 @@ class FormularioAyuda(BaseModel):
     aprobado_gasto: bool = False
 
 
+class CalendarioEventoIn(BaseModel):
+    titulo: str = ""
+    fecha: str = ""
+    plataforma: str = ""
+    nota: str = ""
+
+
+class GuiaRetroceder(BaseModel):
+    paso: int = Field(ge=1, le=7)
+
+
 # ------------------------------------------------------------------ P19 guia
 class GuiaIdea(BaseModel):
     texto: str = ""
