@@ -7,13 +7,14 @@ aislar siempre por `marca_id`.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -635,3 +636,21 @@ class Ajuste(Base):
     clave: Mapped[str] = mapped_column(String(80), primary_key=True)
     valor: Mapped[str] = mapped_column(Text, default="", nullable=False)
     actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
+
+
+class EventoCalendario(Base):
+    """Evento del calendario de una marca (usar el calendario de verdad).
+
+    Titulo, fecha, plataforma opcional y nota. Lo crea la persona desde la
+    pantalla Calendario; los paquetes programados siguen aparte (P10).
+    """
+
+    __tablename__ = "evento_calendario"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    marca_id: Mapped[int] = mapped_column(ForeignKey("marca.id"), nullable=False, index=True)
+    titulo: Mapped[str] = mapped_column(String(200), nullable=False)
+    fecha: Mapped[date] = mapped_column(Date, nullable=False)
+    plataforma: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_ahora)
