@@ -329,12 +329,20 @@ def crear_lista(db, proyecto_id: int, plan: dict[str, Any], aprobado_gasto: bool
         "marca": nombre_marca,
         "tono": getattr(marca, "tono_texto", "") if marca else "",
         "paleta": getattr(marca, "paleta", {}) if marca else {},
+        "referencia": _referencia_principal(proyecto),
     }
 
     # P21 T2: contexto e historia son cosas distintas. El resumen aprobado es
     # solo lectura; las escenas las escribe el escritor desde la historia.
     paso_datos = dict(_paso_actual(db, proyecto).datos or {})
     contexto, historia = _contexto_y_historia(paso_datos)
+    # Si el formulario guardo un guion completo en el brief, ese manda sobre
+    # la idea corta de la entrevista (el guion del usuario no se pierde).
+    guion_brief = _guion_desde_brief(proyecto)
+    if guion_brief:
+        historia = guion_brief
+    elif paso_datos.get("guion"):
+        historia = str(paso_datos["guion"])
 
     # Generar ANTES de crear la lista: si la IA falla, no queda lista a medias.
     escenas, modo_escenas = escribir_escenas(
@@ -384,6 +392,22 @@ def crear_lista(db, proyecto_id: int, plan: dict[str, Any], aprobado_gasto: bool
 _ETIQUETAS_NO_ESCENA = ("para quien", "que debe sentir", "lugar", "al inicio", "que pasa", "empieza con")
 
 
+def _guion_desde_brief(proyecto: Proyecto) -> str:
+    """Guion completo guardado en 00_brief/brief.json (formulario P22).
+
+    Al regenerar la lista desde la Guia, la historia sale del brief si la
+    idea corta de la entrevista no trae los bloques (el guion no se pierde).
+    """
+    ruta = Path(proyecto.carpeta_ruta) / "00_brief" / "brief.json"
+    if not ruta.exists():
+        return ""
+    try:
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    return str(datos.get("guion") or "")
+
+
 def _contexto_y_historia(datos: dict[str, Any]) -> tuple[dict[str, str], str]:
     """Separa contexto (no es escena) de historia (si da escenas) (P21 T2)."""
     contexto = {
@@ -429,6 +453,150 @@ def _validar_escenas(crudas: Any) -> list[dict[str, Any]] | None:
             "segundo_a_segundo": str(e.get("segundo_a_segundo") or ""),
         })
     return salida
+
+
+def _escenas_desde_guion_estructurado(
+    historia: str, contexto: dict[str, str], marca_nombre: str, referencia: str = ""
+) -> list[dict[str, Any]] | None:
+    """Guion por bloques/escenas (P21/P22): respeta el texto de la persona.
+
+    Formato esperado por bloque:
+        Bloque 1 — Titulo (0:00–0:20)
+        VOZ: "..."
+        Pantalla: ...
+        Robot: ...
+    Cada bloque es una escena: `que_pasa` sale de la primera accion de
+    Pantalla, `prompt_imagen` usa la direccion de Pantalla (+ Robot) y
+    `texto_voz` es la linea VOZ completa. Sin bloques, devuelve None.
+    """
+    patron = re.compile(
+        r"(?im)^\s*(?:bloque|escena|parte)\s*\d+\s*(?:[—:\-–]\s*)?(.*?)\s*"
+        r"(?:\((\d{1,2}:\d{2})\s*[–—-]\s*(\d{1,2}:\d{2})\))?\s*$"
+    )
+    coincidencias = list(patron.finditer(historia or ""))
+    if not coincidencias:
+        return None
+    escenas: list[dict[str, Any]] = []
+    sonidos_globales: list[str] = []
+    for idx, m in enumerate(coincidencias):
+        ini = coincidencias[idx].start()
+        fin = coincidencias[idx + 1].start() if idx + 1 < len(coincidencias) else len(historia)
+        cuerpo = historia[m.end():fin]
+        titulo_bloque = (m.group(1) or "").strip()
+        t_ini, t_fin = m.group(2), m.group(3)
+        # Segmentos por etiqueta VOZ/Pantalla/Robot/Nota/Sonido.
+        segmentos: dict[str, str] = {}
+        etiquetas = list(re.finditer(r"(?im)^\s*(VOZ|Pantalla|Robot|Nota|Sonido)\s*:\s*", cuerpo))
+        for j, em in enumerate(etiquetas):
+            hasta = etiquetas[j + 1].start() if j + 1 < len(etiquetas) else len(cuerpo)
+            texto_seg = " ".join(cuerpo[em.end():hasta].split())
+            clave_seg = em.group(1).lower()
+            if clave_seg == "sonido":
+                sonidos_globales.append(texto_seg)
+            else:
+                segmentos[clave_seg] = texto_seg
+        pantalla = segmentos.get("pantalla", "")
+        voz = segmentos.get("voz", "").strip().strip('"').strip()
+        robot = segmentos.get("robot", "")
+        if not pantalla and not voz:
+            continue
+        # que_pasa: primera accion de Pantalla (o de la VOZ), max 15 palabras.
+        fuente = pantalla or voz
+        frase = re.split(r"(?<=[.!?])\s+", fuente)[0]
+        frase = re.sub(r"(?i)^(imagen ia|transicion a|transición a)\s*:\s*", "", frase).strip()
+        que_pasa = " ".join(frase.split()[:15]).rstrip(".") + "."
+        if pantalla:
+            prompt = pantalla
+            if robot:
+                prompt += f" Robot: {robot}"
+        else:
+            prompt = _prompt_concreto(que_pasa, contexto, marca_nombre, len(escenas) + 1)
+        if referencia:
+            prompt += f" Imagen de referencia: {referencia} (de ahi sale el personaje de referencia)."
+        escenas.append({
+            "que_pasa": que_pasa,
+            "prompt_imagen": prompt,
+            "texto_voz": voz,
+            "segundo_a_segundo": f"{t_ini} a {t_fin}: {que_pasa}" if t_ini and t_fin else "",
+            "_titulo_bloque": titulo_bloque,
+        })
+    if not escenas:
+        return None
+    if sonidos_globales and escenas:
+        escenas[-1]["texto_voz"] = (escenas[-1]["texto_voz"] + " Sonido: " + " ".join(sonidos_globales)).strip()
+    for e in escenas:
+        e.pop("_titulo_bloque", None)
+    return escenas
+
+
+def _escenas_desde_tabla_tiempo(
+    historia: str, contexto: dict[str, str], marca_nombre: str, referencia: str = ""
+) -> list[dict[str, Any]] | None:
+    """Guion en tabla por tiempo (P22): respeta el texto de la persona.
+
+    Formato esperado por escena (columnas Tiempo / VOZ / Visual / Sonido):
+
+        0:00–0:12
+        Gancho
+        "VOZ literal (lee esto)."
+        Imagen: ... (direccion visual)
+        Campana suave. Texto: "..." (sonido / texto en pantalla)
+
+    Cada bloque entre lineas de tiempo es una escena: `que_pasa` sale de la
+    primera accion visual, `prompt_imagen` usa toda la direccion (visual +
+    texto en pantalla) y `texto_voz` es la linea entre comillas. Sin tiempos,
+    devuelve None para que la logica siga por otros caminos.
+    """
+    patron = re.compile(r"(?m)^\s*(\d{1,2}:\d{2})\s*[–—-]\s*(\d{1,2}:\d{2})\s*$")
+    marcas = list(patron.finditer(historia or ""))
+    if not marcas:
+        return None
+    escenas: list[dict[str, Any]] = []
+    for idx, m in enumerate(marcas):
+        ini = marcas[idx].end()
+        fin = marcas[idx + 1].start() if idx + 1 < len(marcas) else len(historia)
+        cuerpo = historia[ini:fin]
+        lineas = [l.strip() for l in cuerpo.splitlines() if l.strip()]
+        if not lineas:
+            continue
+        t_ini, t_fin = m.group(1), m.group(2)
+        titulo = lineas[0]
+        # VOZ: primera linea que es una cadena entre comillas (columna completa).
+        idx_voz = next((i for i, l in enumerate(lineas) if re.fullmatch(r'".*"', l)), None)
+        if idx_voz is not None:
+            voz = lineas[idx_voz].strip('"').strip()
+            direccion = lineas[idx_voz + 1:]
+        else:
+            voz = ""
+            direccion = lineas[1:]
+        if not direccion:
+            direccion = [titulo]
+        # que_pasa: primera accion visual, max 15 palabras.
+        fuente = direccion[0]
+        frase = re.split(r"(?<=[.!?])\s+", fuente)[0]
+        frase = re.sub(r"(?i)^(imagen|pantalla|transici[oó]n|robot|mockup|aparece)\s*:\s*", "", frase).strip()
+        que_pasa = " ".join(frase.split()[:15]).rstrip(".") + "."
+        prompt = " ".join(direccion)
+        if referencia:
+            prompt += f" Imagen de referencia: {referencia} (de ahi sale el personaje de referencia)."
+        escenas.append({
+            "que_pasa": que_pasa,
+            "prompt_imagen": prompt,
+            "texto_voz": voz,
+            "segundo_a_segundo": f"{t_ini} a {t_fin}: {que_pasa}" if t_ini and t_fin else "",
+        })
+    return escenas or None
+
+
+def _referencia_principal(proyecto: Proyecto) -> str:
+    """Primer archivo de imagen en 01_referencias (para nombrar en prompts)."""
+    carpeta = Path(proyecto.carpeta_ruta) / "01_referencias"
+    if not carpeta.is_dir():
+        return ""
+    for f in sorted(carpeta.iterdir()):
+        if f.is_file() and f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            return f.name
+    return ""
 
 
 def _escenas_desde_dataset(tipo: str, cantidad: int, marca_nombre: str, historia: str) -> list[dict[str, Any]]:
@@ -534,6 +702,20 @@ def escribir_escenas(
             ],
             "guion",
         )
+
+    estructuradas = _escenas_desde_guion_estructurado(
+        historia or "", contexto, marca_nombre,
+        str((brand_kit or {}).get("referencia") or ""),
+    )
+    if estructuradas:
+        return estructuradas, "guion"
+
+    tabla = _escenas_desde_tabla_tiempo(
+        historia or "", contexto, marca_nombre,
+        str((brand_kit or {}).get("referencia") or ""),
+    )
+    if tabla:
+        return tabla, "guion"
 
     if not get_config().modo_simulado:
         if not aprobado_gasto:
@@ -890,6 +1072,23 @@ def reanudar(db, proyecto_id: int) -> dict[str, Any]:
     _guardar_estado_proyecto(proyecto, paso.paso, "Reanudado.")
     db.commit()
     return {"paso": paso.paso, "estado": "en_curso"}
+
+
+def retroceder(db, proyecto_id: int, paso_destino: int) -> dict[str, Any]:
+    """Vuelve a una etapa anterior de la Guia (p. ej. Lista -> Plan)."""
+    proyecto = db.get(Proyecto, proyecto_id)
+    if proyecto is None:
+        raise ValueError("Proyecto no encontrado.")
+    paso = _paso_actual(db, proyecto)
+    if paso_destino < 1 or paso_destino >= paso.paso:
+        raise ValueError("Solo puedes volver a una etapa anterior.")
+    paso.paso = paso_destino
+    paso.estado = "en_curso"
+    paso.actualizado_en = _ahora()
+    proyecto.actualizado_en = _ahora()
+    _guardar_estado_proyecto(proyecto, paso_destino, f"Vuelve al paso {paso_destino} de la guia.")
+    db.commit()
+    return {"paso": paso_destino, "estado": "en_curso"}
 
 
 def _srt_tiempo(segundos: float) -> str:
