@@ -20,6 +20,7 @@ export default function Guia() {
   const [plan, setPlan] = useState(null)
   const [editando, setEditando] = useState(null)
   const [borradores, setBorradores] = useState({})
+  const [generando, setGenerando] = useState({})
   const [cantidadPlan, setCantidadPlan] = useState(6)
   const [aviso, setAviso] = useState('')
 
@@ -79,7 +80,9 @@ export default function Guia() {
   }
 
   const crearLista = async (aprobadoForzado = false) => {
-    const iaOk = aprobadoForzado || (() => {
+    // Guarda: un evento de clic jamas debe colarse como aprobado_gasto.
+    const aprobado = aprobadoForzado === true
+    const iaOk = aprobado || (() => {
       try { return localStorage.getItem(`mv_ia_ok_${proyectoId}`) === '1' } catch { return false }
     })()
     try {
@@ -87,7 +90,7 @@ export default function Guia() {
         plan: { ...(plan || {}), cantidad: Number(cantidadPlan) || (plan?.cantidad || 6) },
         aprobado_gasto: iaOk,
       })
-      setAviso(r.escenas_modo && r.escenas_modo !== 'real' ? es('escenas_modo_prueba') : es('guia_lista'))
+      setAviso(['simulado', 'plantillas'].includes(r.escenas_modo) ? es('escenas_modo_prueba') : es('guia_lista'))
       cargar()
     } catch (e) {
       if (String(e.message || '').includes('IA_REAL_SIN_APROBAR') && window.confirm(es('asistente_ia_confirmar'))) {
@@ -154,11 +157,15 @@ export default function Guia() {
   }
 
   const generarParte = async (n) => {
+    setGenerando((prev) => ({ ...prev, [n]: true }))
+    setError('')
     try {
       await post(`/api/proyectos/${proyectoId}/partes/${n}/generar`, { aprobado_gasto: false })
       setAviso(es('guia_parte_generada'))
       cargar()
-    } catch (e) { setError(e.message || es('error_generico')) }
+    } catch (e) { setError(e.message || es('error_generico')) } finally {
+      setGenerando((prev) => ({ ...prev, [n]: false }))
+    }
   }
 
   const aprobarParte = async (n) => {
@@ -181,6 +188,9 @@ export default function Guia() {
   const reanudar = async () => {
     try { await post(`/api/proyectos/${proyectoId}/reanudar`); cargar() } catch (e) { setError(e.message || es('error_generico')) }
   }
+  const volverA = async (destino) => {
+    try { await post(`/api/proyectos/${proyectoId}/guia/retroceder`, { paso: destino }); cargar() } catch (e) { setError(e.message || es('error_generico')) }
+  }
   const hacerPaquete = async () => {
     try {
       await post(`/api/proyectos/${proyectoId}/paquete`)
@@ -200,6 +210,7 @@ export default function Guia() {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Titulo>{es('guia_titulo')}</Titulo>
         <div className="flex gap-2">
+          <Boton variante="fantasma" onClick={() => volverA(paso - 1)} disabled={paso <= 1}>{es('proyectos_anterior')}</Boton>
           <Boton variante="fantasma" onClick={pausar}>{es('guia_pausar')}</Boton>
           <Boton variante="fantasma" onClick={reanudar}>{es('guia_reanudar')}</Boton>
         </div>
@@ -285,8 +296,9 @@ export default function Guia() {
             </div>
           )}
           <div className="flex gap-2 mt-4 flex-wrap">
+            <Boton variante="fantasma" onClick={() => volverA(1)}>{es('proyectos_anterior')}</Boton>
             {!plan && <Boton onClick={armarPlan}>{es('guia_aprobar_seguir')}</Boton>}
-            {plan && <Boton onClick={crearLista}>{es('guia_aprobar_seguir')}</Boton>}
+            {plan && <Boton onClick={() => crearLista()}>{es('guia_aprobar_seguir')}</Boton>}
           </div>
         </Tarjeta>
       )}
@@ -296,7 +308,7 @@ export default function Guia() {
         <Tarjeta>
           <Titulo>{es('guia_lista')}</Titulo>
           {filas.length === 0 ? (
-            <Boton onClick={crearLista} className="mt-3">{es('guia_aprobar_seguir')}</Boton>
+            <Boton onClick={() => crearLista()} className="mt-3">{es('guia_aprobar_seguir')}</Boton>
           ) : (
             <>
               <div className="mt-3 space-y-2">
@@ -343,6 +355,7 @@ export default function Guia() {
                 ))}
               </div>
               <div className="flex gap-2 mt-4 flex-wrap">
+                <Boton variante="fantasma" onClick={() => volverA(2)}>{es('proyectos_anterior')}</Boton>
                 <Boton variante="fantasma" onClick={agregarFila}>{es('guia_agregar_parte')}</Boton>
                 <Boton variante="exito" onClick={aprobarLista}>{es('guia_aprobar_lista')}</Boton>
                 <Boton variante="fantasma" onClick={aprobarBaratas}>{es('guia_aprobar_baratas')}</Boton>
@@ -356,6 +369,21 @@ export default function Guia() {
       {paso >= 4 && paso <= 7 && filas.length > 0 && (
         <Tarjeta>
           <Titulo>{es(pasoClave)}</Titulo>
+          {filas.length > 0 && (
+            <div className="mt-3 space-y-1">
+              <p className="text-sm text-texto-suave">
+                {es('guia_progreso')
+                  .replace('{hechas}', String(filas.filter((f) => f.estado === 'aprobado').length))
+                  .replace('{total}', String(filas.length))}
+              </p>
+              <div className="h-2 rounded-full bg-borde overflow-hidden" role="progressbar"
+                aria-valuemin={0} aria-valuemax={100}
+                aria-valuenow={Math.round((filas.filter((f) => f.estado === 'aprobado').length / filas.length) * 100)}>
+                <div className="h-full bg-primario transition-all"
+                  style={{ width: `${Math.round((filas.filter((f) => f.estado === 'aprobado').length / filas.length) * 100)}%` }} />
+              </div>
+            </div>
+          )}
           {estado.lista && !estado.lista.congelada && (
             <Boton variante="exito" onClick={aprobarLista} className="mt-3">{es('guia_aprobar_lista')}</Boton>
           )}
@@ -388,6 +416,12 @@ export default function Guia() {
                     {Object.entries(f.continuidad_detalle).map(([k, v]) => `${k}: ${v}`).join(' · ')}
                   </p>
                 )}
+                {generando[f.numero] && (
+                  <div className="space-y-1">
+                    <progress className="w-full accent-primario" aria-label={es('guia_generando')} />
+                    <p className="text-xs text-texto-suave">{es('guia_generando')}</p>
+                  </div>
+                )}
                 {editando === f.id ? (
                   <div className="space-y-1">
                     <textarea
@@ -403,9 +437,9 @@ export default function Guia() {
                   </div>
                 ) : (
                   <div className="flex gap-2 flex-wrap">
-                    <Boton variante="fantasma" className="text-xs px-3 py-1" onClick={() => generarParte(f.numero)}>{es('guia_generar')}</Boton>
+                    <Boton variante="fantasma" disabled={!!generando[f.numero]} className="text-xs px-3 py-1" onClick={() => generarParte(f.numero)}>{es('guia_generar')}</Boton>
                     {f.resultado_ruta && (
-                      <Boton variante="fantasma" className="text-xs px-3 py-1" onClick={() => generarParte(f.numero)}>{es('guia_probar_otra')}</Boton>
+                      <Boton variante="fantasma" disabled={!!generando[f.numero]} className="text-xs px-3 py-1" onClick={() => generarParte(f.numero)}>{es('guia_probar_otra')}</Boton>
                     )}
                     <Boton variante="fantasma" className="text-xs px-3 py-1" onClick={() => empezarEditar(f)}>{es('guia_editar')}</Boton>
                     <Boton variante="exito" className="text-xs px-3 py-1" disabled={!f.resultado_ruta} onClick={() => aprobarParte(f.numero)}>{es('guia_aprobar_parte')}</Boton>
@@ -414,7 +448,10 @@ export default function Guia() {
               </div>
             ))}
           </div>
-          <Boton variante="fantasma" onClick={aprobarBaratas} className="mt-4">{es('guia_aprobar_baratas')}</Boton>
+          <div className="flex gap-2 mt-4 flex-wrap">
+            <Boton variante="fantasma" onClick={() => volverA(3)}>{es('proyectos_anterior')}</Boton>
+            <Boton variante="fantasma" onClick={aprobarBaratas}>{es('guia_aprobar_baratas')}</Boton>
+          </div>
         </Tarjeta>
       )}
 
@@ -423,7 +460,10 @@ export default function Guia() {
         <Tarjeta>
           <Titulo>{es('guia_paquete')}</Titulo>
           <p className="text-sm text-texto-suave mt-2">{es('guia_paquete_hecho')}</p>
-          <Boton onClick={hacerPaquete} className="mt-4">{es('guia_exportar')}</Boton>
+          <div className="flex gap-2 mt-4 flex-wrap">
+            <Boton variante="fantasma" onClick={() => volverA(7)}>{es('proyectos_anterior')}</Boton>
+            <Boton onClick={hacerPaquete}>{es('guia_exportar')}</Boton>
+          </div>
         </Tarjeta>
       )}
     </div>
