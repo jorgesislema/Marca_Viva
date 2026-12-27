@@ -51,6 +51,7 @@ from .schemas import (
     ProducirBrief,
     CarpetaAbrir,
     CarpetaAjuste,
+    CalendarioEventoIn,
     ProyectoCrear,
     ProyectoDuplicar,
     ProyectoReferencias,
@@ -66,6 +67,7 @@ from .schemas import (
     GuiaParteGenerar,
     GuiaPlan,
     GuiaRespuesta,
+    GuiaRetroceder,
     PublicarRed,
     RechazarBrief,
     RechazarPuerta,
@@ -1892,6 +1894,79 @@ def guia_reanudar(proyecto_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@app.post("/api/proyectos/{proyecto_id}/guia/retroceder")
+def guia_retroceder(proyecto_id: int, datos: GuiaRetroceder, db: Session = Depends(get_db)):
+    """Vuelve a una etapa anterior de la Guia (p. ej. Lista -> Plan)."""
+    from .servicios.guia import retroceder
+
+    try:
+        return retroceder(db, proyecto_id, datos.paso)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+# ------------------------------------------------------------------ calendario
+def _evento_salida(e) -> dict:
+    return {
+        "id": e.id, "marca_id": e.marca_id, "titulo": e.titulo,
+        "fecha": str(e.fecha), "plataforma": e.plataforma, "nota": e.nota,
+    }
+
+
+@app.get("/api/marcas/{marca_id}/calendario/eventos")
+def listar_eventos(marca_id: int, db: Session = Depends(get_db)):
+    """Eventos del calendario de la marca (usar el calendario de verdad)."""
+    from .models import EventoCalendario
+
+    _asegurar_marca(db, marca_id)
+    filas = (
+        db.query(EventoCalendario)
+        .filter(EventoCalendario.marca_id == marca_id)
+        .order_by(EventoCalendario.fecha, EventoCalendario.id)
+        .all()
+    )
+    return [_evento_salida(e) for e in filas]
+
+
+@app.post("/api/marcas/{marca_id}/calendario/eventos", status_code=201)
+def crear_evento(marca_id: int, datos: CalendarioEventoIn, db: Session = Depends(get_db)):
+    """Crea un evento en el calendario de la marca."""
+    from datetime import date as _date
+
+    from .models import EventoCalendario
+
+    _asegurar_marca(db, marca_id)
+    titulo = (datos.titulo or "").strip()
+    if not titulo:
+        raise HTTPException(status_code=422, detail="Falta el titulo del evento.")
+    try:
+        fecha = _date.fromisoformat((datos.fecha or "").strip())
+    except ValueError:
+        raise HTTPException(status_code=422, detail="La fecha no es valida.")
+    evento = EventoCalendario(
+        marca_id=marca_id, titulo=titulo[:200], fecha=fecha,
+        plataforma=(datos.plataforma or "").strip()[:60], nota=(datos.nota or "").strip(),
+    )
+    db.add(evento)
+    db.commit()
+    db.refresh(evento)
+    return _evento_salida(evento)
+
+
+@app.delete("/api/marcas/{marca_id}/calendario/eventos/{evento_id}")
+def borrar_evento(marca_id: int, evento_id: int, db: Session = Depends(get_db)):
+    """Borra un evento del calendario de la marca."""
+    from .models import EventoCalendario
+
+    _asegurar_marca(db, marca_id)
+    evento = db.get(EventoCalendario, evento_id)
+    if evento is None or evento.marca_id != marca_id:
+        raise HTTPException(status_code=404, detail="Evento no encontrado.")
+    db.delete(evento)
+    db.commit()
+    return {"ok": True}
+
+
 @app.post("/api/proyectos/{proyecto_id}/paquete")
 def guia_paquete(proyecto_id: int, db: Session = Depends(get_db)):
     """Paso final: arma 09_paquete y marca el proyecto exportado."""
@@ -1978,20 +2053,29 @@ def _asegurar_marca(db: Session, marca_id: int) -> None:
 
 @app.get("/api/archivo")
 def servir_archivo(ruta: str):
-    """Sirve un archivo de la boveda para mostrarlo en el frontend.
+    """Sirve un archivo generado para mostrarlo en el frontend.
 
-    Solo permite rutas dentro de la boveda (nunca rutas internas del sistema).
+    Solo permite medios dentro de la boveda, `storage/` (imagenes reales y
+    de proyectos) o `dataset/simulado/` (imagenes simuladas). Nunca bases de
+    datos ni archivos de configuracion.
     """
     from fastapi.responses import FileResponse
 
+    from .config import PROJECT_ROOT as _PR
     from .servicios.boveda import _raiz as _raiz_boveda
 
-    raiz = _raiz_boveda().resolve()
+    raices = [
+        _raiz_boveda().resolve(),
+        (_PR / "storage").resolve(),
+        (_PR / "dataset" / "simulado").resolve(),
+    ]
     try:
         destino = Path(ruta).resolve()
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Ruta invalida.") from exc
-    if not str(destino).startswith(str(raiz)):
+    if destino.suffix.lower() in {".db", ".env", ".key", ".pem", ".sqlite"}:
+        raise HTTPException(status_code=403, detail="Ruta fuera de la boveda.")
+    if not any(destino.is_relative_to(r) for r in raices):
         raise HTTPException(status_code=403, detail="Ruta fuera de la boveda.")
     if not destino.exists() or not destino.is_file():
         raise HTTPException(status_code=404, detail="Archivo no encontrado.")
