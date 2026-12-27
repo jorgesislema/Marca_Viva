@@ -413,7 +413,7 @@ def borrar_proyecto(db: Any, proyecto_id: int, nombre: str = "") -> bool:
         destino = papelera / f"{carpeta.name}-{n}"
         n += 1
     if carpeta.exists():
-        carpeta.rename(destino)
+        shutil.move(str(carpeta), str(destino))  # move: rename no cruza de disco
     proyecto.estado = "borrado"
     proyecto.actualizado_en = _ahora()
     db.commit()
@@ -441,7 +441,7 @@ def restaurar_proyecto(db: Any, proyecto_id: int) -> bool:
             n += 1
     proyecto.carpeta_ruta = str(destino)
     if candidatos:
-        candidatos[0].rename(destino)
+        shutil.move(str(candidatos[0]), str(destino))  # move: rename no cruza de disco
     proyecto.estado = "borrador"
     proyecto.actualizado_en = _ahora()
     db.commit()
